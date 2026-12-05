@@ -1,0 +1,127 @@
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { readFile } from "node:fs/promises";
+import { createServer } from "node:http";
+import { homedir } from "node:os";
+import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { createCodexSource } from "./codex-sessions.mjs";
+import { createLayoutStore, LayoutError } from "./layout.mjs";
+
+const STATIC_FILES = new Map([
+  ["/", ["index.html", "text/html; charset=utf-8"]],
+  ["/office.css", ["office.css", "text/css; charset=utf-8"]],
+  ["/office.js", ["office.js", "text/javascript; charset=utf-8"]],
+]);
+const MAX_BODY_BYTES = 8192;
+const LOCAL_ADDRESS = "127.0.0.1";
+
+function hash(value) {
+  return createHash("sha256").update(value).digest();
+}
+
+function send(response, status, contentType, body) {
+  response.writeHead(status, { "Content-Type": contentType });
+  response.end(body);
+}
+
+function json(response, status, value) {
+  send(response, status, "application/json; charset=utf-8", JSON.stringify(value));
+}
+
+async function readBody(request) {
+  const contentType = (request.headers["content-type"] ?? "").split(";", 1)[0].trim();
+  if (contentType !== "application/json") throw new LayoutError("Expected a JSON office change.", 415);
+  const chunks = [];
+  let bytes = 0;
+  for await (const chunk of request.iterator({ destroyOnReturn: false })) {
+    bytes += chunk.length;
+    if (bytes > MAX_BODY_BYTES) {
+      request.resume();
+      throw new LayoutError("The office change is too large.", 413);
+    }
+    chunks.push(chunk);
+  }
+  try {
+    const value = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error();
+    return value;
+  } catch {
+    throw new LayoutError("The office change isn't valid JSON.");
+  }
+}
+
+export function createHub({
+  codexHome = process.env.CODEX_HOME || join(homedir(), ".codex"),
+  dataDir = process.env.AGENT_HUB_DATA_DIR || join(homedir(), ".agent-business-hub"),
+  adminToken = process.env.AGENT_HUB_ADMIN_TOKEN || randomBytes(18).toString("base64url"),
+} = {}) {
+  const readCodex = createCodexSource(codexHome);
+  const layout = createLayoutStore(join(dataDir, "layout.json"));
+  const proof = hash(adminToken);
+
+  const server = createServer(async (request, response) => {
+    response.setHeader("Cache-Control", "no-store");
+    response.setHeader("Content-Security-Policy",
+      "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; " +
+      "connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
+    response.setHeader("X-Content-Type-Options", "nosniff");
+    response.setHeader("Cross-Origin-Resource-Policy", "same-origin");
+    response.setHeader("Referrer-Policy", "no-referrer");
+
+    const port = server.address().port;
+    const host = request.headers.host;
+    if (host !== LOCAL_ADDRESS + ":" + port && host !== "localhost:" + port) {
+      return json(response, 421, { error: "Open the hub using its local address." });
+    }
+
+    try {
+      const origin = "http://" + host;
+      const path = new URL(request.url, origin).pathname;
+      if (request.method === "GET" && STATIC_FILES.has(path)) {
+        const [file, contentType] = STATIC_FILES.get(path);
+        return send(response, 200, contentType, await readFile(new URL("../public/" + file, import.meta.url)));
+      }
+
+      if (request.method === "GET" && path === "/api/office") {
+        const [source, savedLayout] = await Promise.all([readCodex(), layout.read()]);
+        return json(response, 200, { ...source, layout: savedLayout });
+      }
+
+      if (request.method === "POST" && (path === "/api/admin" || path === "/api/layout")) {
+        if (request.headers.origin !== origin) {
+          return json(response, 403, { error: "Open the office directly to manage its layout." });
+        }
+        const authorization = request.headers.authorization ?? "";
+        if (!authorization.startsWith("Bearer ") || !timingSafeEqual(proof, hash(authorization.slice(7)))) {
+          return json(response, 401, { error: "Enter the admin code shown when the hub started." });
+        }
+        if (path === "/api/admin") return json(response, 200, { admin: true });
+
+        const { revision, action } = await readBody(request);
+        const { projects } = await readCodex();
+        return json(response, 200, { layout: await layout.change(revision, action, projects) });
+      }
+
+      return json(response, 404, { error: "That page isn't part of the office." });
+    } catch (error) {
+      if (error instanceof LayoutError) return json(response, error.status, { error: error.message });
+      console.error("Office request failed", error.code ?? error.name);
+      return json(response, 500, { error: "The office couldn't read its local data. Check the server console." });
+    }
+  });
+
+  return { server, adminToken };
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
+  const port = Number(process.env.AGENT_HUB_PORT ?? 4317);
+  if (!Number.isInteger(port) || port < 0 || port > 65535) {
+    throw new Error("AGENT_HUB_PORT must be a number between 0 and 65535.");
+  }
+  const { server, adminToken } = createHub();
+  server.listen(port, LOCAL_ADDRESS, () => {
+    console.log("Agent Business Hub is open at http://" + LOCAL_ADDRESS + ":" + server.address().port);
+    if (process.env.AGENT_HUB_ADMIN_TOKEN) console.log("Admin access uses AGENT_HUB_ADMIN_TOKEN.");
+    else console.log("Admin code: " + adminToken);
+  });
+}
