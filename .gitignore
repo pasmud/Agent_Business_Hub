@@ -1,4 +1,5 @@
 node_modules/
+dist/
 .agent-business-hub/
 coverage/
 playwright-report/

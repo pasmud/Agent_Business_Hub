@@ -14,14 +14,12 @@ import { createLayoutStore, LayoutError } from "./layout.mjs";
 import { FILE_LIMIT_TEXT } from "../public/chat-attachments.js";
 import { IMAGE_LIMIT_TEXT } from "../public/chat-images.js";
 
-const STATIC_FILES = new Map([
-  ["/", ["index.html", "text/html; charset=utf-8"]],
-  ["/office.css", ["office.css", "text/css; charset=utf-8"]],
-  ["/office.js", ["office.js", "text/javascript; charset=utf-8"]],
-  ["/chat-images.js", ["chat-images.js", "text/javascript; charset=utf-8"]],
-  ["/chat-attachments.js", ["chat-attachments.js", "text/javascript; charset=utf-8"]],
-  ["/office-completions.js", ["office-completions.js", "text/javascript; charset=utf-8"]],
+const ASSET_TYPES = new Map([
+  ["js", "text/javascript; charset=utf-8"],
+  ["css", "text/css; charset=utf-8"],
+  ["woff2", "font/woff2"],
 ]);
+const BUILT_ASSET = /^\/assets\/[a-z\d_-]+\.(js|css|woff2)$/i;
 const MAX_BODY_BYTES = 32768;
 const MAX_CHAT_BODY_BYTES = MAX_BODY_BYTES + MAX_FILE_UPLOAD_LENGTH;
 const MAX_PROMPT_LENGTH = 4000;
@@ -125,7 +123,7 @@ export function createHub({
     response.setHeader("Cache-Control", "no-store");
     response.setHeader("Content-Security-Policy",
       "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; " +
-      "connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
+      "font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
     response.setHeader("X-Content-Type-Options", "nosniff");
     response.setHeader("Cross-Origin-Resource-Policy", "same-origin");
     response.setHeader("Referrer-Policy", "no-referrer");
@@ -140,9 +138,18 @@ export function createHub({
       const origin = "http://" + host;
       const url = new URL(request.url, origin);
       const path = url.pathname;
-      if (request.method === "GET" && STATIC_FILES.has(path)) {
-        const [file, contentType] = STATIC_FILES.get(path);
-        return send(response, 200, contentType, await readFile(new URL("../public/" + file, import.meta.url)));
+      const asset = BUILT_ASSET.exec(path);
+      if (request.method === "GET" && (path === "/" || asset)) {
+        const file = asset ? path.slice(1) : "index.html";
+        const contentType = asset ? ASSET_TYPES.get(asset[1].toLowerCase()) : "text/html; charset=utf-8";
+        const body = await readFile(new URL("../dist/" + file, import.meta.url)).catch((error) => {
+          if (error.code === "ENOENT") return null;
+          throw error;
+        });
+        if (!body) return json(response, asset ? 404 : 503, {
+          error: asset ? "This office asset is unavailable." : "Build the office with npm run build, or launch it with npm start.",
+        });
+        return send(response, 200, contentType, body);
       }
 
       if (request.method === "GET" && path === "/api/office") {

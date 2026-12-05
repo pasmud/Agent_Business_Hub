@@ -1,0 +1,288 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { createRoot } from "react-dom/client";
+import {
+  ArrowRight, Bell, BellOff, Check, ChevronDown, Folder, Layers, LayoutGrid,
+  MessageCircle, Moon, Search, Settings2, Sun,
+} from "lucide-react";
+import { Badge } from "@/components/glass/badge";
+import { Button } from "@/components/glass/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/glass/card";
+import { Input } from "@/components/glass/input";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/glass/tabs";
+import { AgentDesk } from "@/components/agent-desk";
+import { ManageOffice } from "@/components/manage-office";
+import { count, officeRooms, readSetting, saveSetting, statusLabels, timeFormat, useOffice } from "@/lib/office";
+import { useCompletions } from "@/lib/completions";
+import "./styles.css";
+
+const initialTheme = readSetting("agent-business-hub.appearance") ??
+  (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+document.documentElement.classList.toggle("dark", initialTheme === "dark");
+
+function FloorNavigation({ floors, rooms, floorId, onFloor, connection, dragging, onDrop }) {
+  const [target, setTarget] = useState(null);
+  const status = {
+    connecting: "Connecting to Codex", ready: "Local Codex", unavailable: "Codex folder unavailable", offline: "Office disconnected",
+  }[connection];
+  return <aside className="office-sidebar" aria-label="Office navigation">
+    <div className="brand">
+      <span className="brand-icon"><LayoutGrid aria-hidden /></span>
+      <span>Agent Business Hub</span>
+    </div>
+    <div className="floor-navigation">
+      <h2>Floors</h2>
+      <nav aria-label="Floors" className="floor-list panel-scroll">
+        {floors.map(({ id, name }) => {
+          const roomsHere = rooms.filter((room) => room.floorId === id).length;
+          return <Button key={id} type="button" size="sm" variant={floorId === id ? "tinted" : "ghost"}
+            className="floor-link" aria-current={floorId === id ? "true" : undefined}
+            data-drop-target={target === id && Boolean(dragging)}
+            onClick={() => onFloor(id)}
+            onDragOver={(event) => { if (dragging) { event.preventDefault(); event.dataTransfer.dropEffect = "move"; setTarget(id); } }}
+            onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setTarget(null); }}
+            onDrop={(event) => { if (dragging) { event.preventDefault(); setTarget(null); onDrop(id); } }}>
+            <Layers aria-hidden />
+            <span className="truncate">{name}</span>
+            <span className="floor-room-count" aria-label={count(roomsHere, "room")}>{roomsHere}</span>
+          </Button>;
+        })}
+      </nav>
+    </div>
+    <footer className="connection-status" role="status"><i className="status-dot" data-state={connection} />{status}</footer>
+  </aside>;
+}
+
+function RoomCard({ room, editable, expanded, onExpand, onDesk, onDragStart, onDragEnd }) {
+  const desks = expanded ? room.chats : room.chats.slice(0, 6);
+  const active = room.chats.some(({ status }) => status === "working");
+  return (
+    <Card asChild material="solid" elevation="flat" size="sm" className="room-card">
+      <article draggable={editable} aria-label={room.roomName + " room"} data-room={room.id}
+        onDragStart={(event) => onDragStart(event, room.id)} onDragEnd={onDragEnd}>
+        <CardHeader className="room-card-heading">
+          <span className="room-icon" data-active={active}><Folder aria-hidden /></span>
+          <CardTitle title={room.roomName}>{room.roomName}</CardTitle>
+          <Badge variant="secondary" className="room-count">{count(room.chats.length, "desk")}</Badge>
+        </CardHeader>
+        <CardContent className="room-desk-list">
+          {desks.map((chat) => <Button key={chat.id} type="button" variant="ghost" size="sm" shape="rounded"
+            className="desk-link" data-chat={chat.id} onClick={() => onDesk(room.id, chat.id)}
+            onKeyDown={(event) => {
+              if (!event.repeat && event.key.toLowerCase() === "e") onDesk(room.id, chat.id);
+            }}>
+            <MessageCircle aria-hidden />
+            <span className="desk-name" title={chat.title}>{chat.title}</span>
+            <span className="desk-state"><i className="status-dot" data-state={chat.status} />{statusLabels[chat.status]}</span>
+          </Button>)}
+          {room.chats.length > 6 && <Button type="button" variant="ghost" size="sm" className="desk-expand"
+            aria-expanded={expanded} onClick={onExpand}>
+            <ChevronDown aria-hidden className={expanded ? "rotate-180" : undefined} />
+            {expanded ? "Show fewer desks" : "Show all " + room.chats.length + " desks"}
+          </Button>}
+        </CardContent>
+      </article>
+    </Card>
+  );
+}
+
+function FloorWorkspace({ rooms, floor, search, connection, editable, notice, onDesk, onDragStart, onDragEnd }) {
+  const [filter, setFilter] = useState("all");
+  const [expanded, setExpanded] = useState(new Set());
+  const scroll = useRef(null);
+  const query = search.trim().toLowerCase();
+  useEffect(() => { if (scroll.current) scroll.current.scrollTop = 0; }, [floor?.id, query, filter]);
+
+  const visible = rooms.flatMap((room) => {
+    if (!query && room.floorId !== floor?.id) return [];
+    const matchesRoom = [room.name, room.roomName, room.path].some((value) => value.toLowerCase().includes(query));
+    const chats = room.chats.filter((chat) => (filter === "all" || chat.status === "working") &&
+      (matchesRoom || chat.title.toLowerCase().includes(query)));
+    return chats.length ? [{ ...room, chats }] : [];
+  });
+  const chats = visible.flatMap((room) => room.chats);
+  const running = chats.filter(({ status }) => status === "working").length;
+  function toggle(roomId) {
+    setExpanded((previous) => {
+      const next = new Set(previous);
+      if (next.has(roomId)) next.delete(roomId); else next.add(roomId);
+      return next;
+    });
+  }
+
+  return <TabsContent value="office" forceMount className="workspace">
+    <header className="workspace-title">
+      <div><h1>{query ? "Search results" : floor?.name ?? "Office"}</h1>
+        <p>{count(visible.length, "room")} · {count(chats.length, "desk")}{running > 0 && <> · <span className="working-text">{running} working</span></>}</p>
+      </div>
+      <Tabs value={filter} onValueChange={setFilter}>
+        <TabsList aria-label="Filter desks">
+          <TabsTrigger value="all">All desks</TabsTrigger>
+          <TabsTrigger value="working">Working</TabsTrigger>
+        </TabsList>
+        <TabsContent value={filter} className="sr-only">{count(chats.length, "desk")} visible</TabsContent>
+      </Tabs>
+    </header>
+    {notice && <p className={notice.error ? "workspace-notice inline-error" : "workspace-notice inline-success"} role="status">{notice.message}</p>}
+    <div ref={scroll} className="workspace-scroll panel-scroll" aria-label="Project rooms" tabIndex={0}>
+      {visible.length > 0 ? <div className="room-grid">
+        {visible.map((room) => <RoomCard key={room.id} room={room} editable={editable}
+          expanded={expanded.has(room.id)} onExpand={() => toggle(room.id)} onDesk={onDesk}
+          onDragStart={onDragStart} onDragEnd={onDragEnd} />)}
+      </div> : <div className="workspace-empty">
+        <Folder aria-hidden />
+        <h2>{connection === "connecting" ? "Reading Codex chats…" :
+          connection === "offline" ? "Office disconnected" :
+          connection === "unavailable" ? "Codex folder unavailable" :
+          query || filter === "working" ? "No matching desks" : "No rooms on this floor"}</h2>
+      </div>}
+    </div>
+  </TabsContent>;
+}
+
+function DoneWorkspace({ completions, onDesk }) {
+  const { entries, sound, toggleSound, clear } = completions;
+  return <TabsContent value="done" forceMount className="workspace">
+    <header className="workspace-title">
+      <div><h1>Done</h1><p>{count(entries.length, "completed chat")}</p></div>
+      <div className="action-group">
+        <Button type="button" variant="ghost" size="sm" aria-pressed={sound} onClick={toggleSound}>
+          {sound ? <Bell /> : <BellOff />}{sound ? "Sound on" : "Sound off"}
+        </Button>
+        <Button type="button" variant="secondary" size="sm" disabled={!entries.length} onClick={clear}>Clear list</Button>
+      </div>
+    </header>
+    <div className="workspace-scroll panel-scroll" aria-label="Completed chats" tabIndex={0}>
+      {entries.length ? <ul className="completion-list">{entries.map((chat) => <li key={chat.id}>
+        <Button type="button" variant="outline" shape="rounded" className="completion-row" onClick={() => onDesk(chat.projectId, chat.id)}>
+          <span className="completion-icon"><Check aria-hidden /></span>
+          <span className="completion-text"><strong>{chat.title}</strong><span>{chat.roomName}</span></span>
+          <time dateTime={new Date(chat.replyCompletedAt).toISOString()}>{timeFormat.format(chat.replyCompletedAt)}</time>
+          <ArrowRight className="completion-arrow" aria-hidden />
+        </Button>
+      </li>)}</ul> : <div className="workspace-empty"><Check aria-hidden /><h2>No completed replies yet</h2>
+        <p>New replies appear here when Codex finishes a turn.</p>
+      </div>}
+    </div>
+  </TabsContent>;
+}
+
+function App() {
+  const [theme, setTheme] = useState(initialTheme);
+  const [tab, setTab] = useState("office");
+  const [floorId, setFloor] = useState("main");
+  const [search, setSearch] = useState("");
+  const [token, setToken] = useState("");
+  const [desk, setDesk] = useState(null);
+  const [manage, setManage] = useState(false);
+  const [unlockingDesk, setUnlockingDesk] = useState(false);
+  const [draggedRoom, setDraggedRoom] = useState(null);
+  const [notice, setNotice] = useState(null);
+  const searchInput = useRef(null);
+  const onUnauthorized = useCallback(() => setToken(""), []);
+  const { office, connection, saving, changeLayout, dragging } = useOffice(token, onUnauthorized);
+  const rooms = useMemo(() => officeRooms(office), [office]);
+  const completions = useCompletions(rooms, office?.available);
+  const floors = office?.layout.floors ?? [];
+  const floor = floors.find(({ id }) => id === floorId) ?? floors[0];
+  const room = rooms.find(({ id }) => id === desk?.roomId);
+  const chat = room?.chats.find(({ id }) => id === desk?.chatId);
+
+  function changeTheme() {
+    const next = theme === "dark" ? "light" : "dark";
+    document.documentElement.classList.toggle("dark", next === "dark");
+    saveSetting("agent-business-hub.appearance", next);
+    setTheme(next);
+  }
+
+  useEffect(() => {
+    function focusSearch(event) {
+      if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey || manage || desk ||
+          event.target.closest("input, textarea, select, [contenteditable]")) return;
+      event.preventDefault();
+      setTab("office");
+      searchInput.current?.focus();
+    }
+    document.addEventListener("keydown", focusSearch);
+    return () => document.removeEventListener("keydown", focusSearch);
+  }, [manage, desk]);
+
+  async function onChange(action) {
+    const layout = await changeLayout(action);
+    if (layout && action.type === "add-floor") {
+      setFloor(layout.floors.at(-1).id);
+      setTab("office");
+    }
+    return layout;
+  }
+
+  function onFloor(id) {
+    setTab("office");
+    setFloor(id);
+    setSearch("");
+    setNotice(null);
+  }
+
+  function endDrag() {
+    dragging.current = false;
+    setDraggedRoom(null);
+  }
+
+  async function dropRoom(id) {
+    const projectId = draggedRoom;
+    endDrag();
+    if (!projectId) return;
+    try {
+      if (await onChange({ type: "move-room", projectId, floorId: id })) setNotice({ message: "Room moved." });
+    } catch (error) {
+      setNotice({ error: true, message: error.message });
+    }
+  }
+
+  const openDesk = (roomId, chatId) => setDesk({ roomId, chatId });
+  const themeLabel = theme === "dark" ? "Switch to light mode" : "Switch to dark mode";
+  return <>
+    <a href="#workspace" className="skip-link">Skip to the office</a>
+    <Tabs className="office-shell" value={tab} onValueChange={setTab}>
+      <FloorNavigation floors={floors} rooms={rooms} floorId={floor?.id} onFloor={onFloor}
+        connection={connection} dragging={draggedRoom} onDrop={dropRoom} />
+      <header className="workspace-toolbar" id="workspace">
+        <div className="office-search">
+          <Search aria-hidden />
+          <Input ref={searchInput} type="search" aria-label="Find a project or chat" placeholder="Find a project or chat"
+            value={search} onChange={(event) => { setSearch(event.target.value); setTab("office"); }} />
+          <kbd aria-hidden>/</kbd>
+        </div>
+        <TabsList aria-label="Office views">
+          <TabsTrigger value="office">Office</TabsTrigger>
+          <TabsTrigger value="done">Done ({completions.entries.length})</TabsTrigger>
+        </TabsList>
+        <div className="toolbar-actions">
+          <Button type="button" variant="ghost" size="icon-sm" aria-label={themeLabel} title={themeLabel} onClick={changeTheme}>
+            {theme === "dark" ? <Sun /> : <Moon />}
+          </Button>
+          <Button type="button" variant="outline" size="sm" aria-label="Manage office" title="Manage office"
+            disabled={!office} onClick={() => { setUnlockingDesk(false); setManage(true); }}>
+            <Settings2 /><span className="manage-label">Manage office</span>
+          </Button>
+        </div>
+      </header>
+      <FloorWorkspace rooms={rooms} floor={floor} search={search} connection={connection} editable={Boolean(token)}
+        notice={notice} onDesk={openDesk} onDragEnd={endDrag}
+        onDragStart={(event, id) => {
+          if (!token) { event.preventDefault(); return; }
+          dragging.current = true;
+          setDraggedRoom(id);
+          event.dataTransfer.setData("text/plain", id);
+          event.dataTransfer.effectAllowed = "move";
+        }} />
+      <DoneWorkspace completions={completions} onDesk={openDesk} />
+    </Tabs>
+    {chat && <AgentDesk key={chat.id} chat={chat} room={room} token={token} onUnauthorized={onUnauthorized}
+      onClose={() => setDesk(null)} onUnlock={() => { setUnlockingDesk(true); setManage(true); }} />}
+    {manage && <ManageOffice office={office} rooms={rooms} token={token} onClose={() => setManage(false)}
+      saving={saving} onChange={onChange}
+      onUnlock={(code) => { setToken(code); if (unlockingDesk) setManage(false); }} />}
+  </>;
+}
+
+createRoot(document.getElementById("root")).render(<App />);
