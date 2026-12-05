@@ -141,7 +141,7 @@ async function readRollout(path, previous) {
       }
     }
 
-    return { meta, id: id.toLowerCase(), phase, mtimeMs: stats.mtimeMs, size: stats.size };
+    return { meta, id: id.toLowerCase(), phase, path, mtimeMs: stats.mtimeMs, size: stats.size };
   } catch (error) {
     if (["ENOENT", "EACCES", "EPERM", "EBUSY"].includes(error.code)) return null;
     throw error;
@@ -175,6 +175,7 @@ async function readTitles(codexHome) {
 export function createCodexSource(codexHome, { cacheMs = 4000, now = Date.now } = {}) {
   const rollouts = new Map();
   const roots = new Map();
+  let sessions = new Map();
   let cached;
   let pending;
 
@@ -194,7 +195,7 @@ export function createCodexSource(codexHome, { cacheMs = 4000, now = Date.now } 
       if (!present.has(path)) rollouts.delete(path);
     }
     const titles = await readTitles(codexHome);
-    const sessions = new Map();
+    const discovered = new Map();
     for (let offset = 0; offset < paths.length; offset += 24) {
       const batch = paths.slice(offset, offset + 24);
       const records = await Promise.all(batch.map(async (path) => {
@@ -205,15 +206,15 @@ export function createCodexSource(codexHome, { cacheMs = 4000, now = Date.now } 
       }));
       for (const record of records) {
         if (!record || record.isChild) continue;
-        if ((sessions.get(record.id)?.mtimeMs ?? -1) <= record.mtimeMs) {
-          sessions.set(record.id, record);
+        if ((discovered.get(record.id)?.mtimeMs ?? -1) <= record.mtimeMs) {
+          discovered.set(record.id, record);
         }
       }
     }
 
     const projects = new Map();
     const observedAt = now();
-    for (const { id, meta, mtimeMs, phase } of sessions.values()) {
+    for (const { id, meta, mtimeMs, phase } of discovered.values()) {
       const style = pathStyle(meta.cwd);
       const cwd = style.normalize(meta.cwd);
       const workspace = recordedRoot(cwd, meta.workspaceRoots);
@@ -238,6 +239,7 @@ export function createCodexSource(codexHome, { cacheMs = 4000, now = Date.now } 
     for (const project of projects.values()) {
       project.chats.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt) || a.id.localeCompare(b.id));
     }
+    sessions = discovered;
     return {
       available: true,
       projects: [...projects.values()].sort((a, b) =>
@@ -245,15 +247,23 @@ export function createCodexSource(codexHome, { cacheMs = 4000, now = Date.now } 
     };
   }
 
-  return function readCodex() {
+  function list() {
     if (pending) return pending;
     if (cached && now() - cached.at < cacheMs) return Promise.resolve(cached.value);
     pending = scan().then((value) => {
+      if (!value.available) sessions.clear();
       cached = { at: now(), value };
       return value;
     }).finally(() => {
       pending = undefined;
     });
     return pending;
-  };
+  }
+
+  async function findSession(id) {
+    await list();
+    return sessions.get(id) ?? null;
+  }
+
+  return { list, findSession };
 }
