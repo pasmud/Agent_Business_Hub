@@ -248,6 +248,8 @@ dialog {
 }
 dialog::backdrop { background: #060b12be; }
 .desk-dialog { width: 41rem; margin: 1rem 1rem 1rem auto; }
+.desk-dialog[open] { display: flex; flex-direction: column; overflow: hidden; }
+.desk-dialog > .dialog-header { flex: none; }
 .manager-dialog { width: 47rem; }
 .dialog-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; padding: 1.1rem 1.25rem; border-bottom: 1px solid var(--line); }
 .dialog-header h2 { font-size: 1.42rem; line-height: 1.2; letter-spacing: -.03em; overflow-wrap: anywhere; }
@@ -261,7 +263,8 @@ dialog::backdrop { background: #060b12be; }
 .metadata dt { margin-bottom: .25rem; color: var(--muted); font-size: .86rem; }
 .metadata dd { display: flex; gap: .4rem; align-items: center; margin: 0; overflow-wrap: anywhere; }
 .metadata code { font-size: .84rem; }
-.desk-body { display: grid; gap: .8rem; }
+.desk-body { display: flex; flex-direction: column; flex: auto; min-height: 0; gap: .8rem; overflow: auto; }
+.desk-body > :not(.chat-messages) { flex: none; }
 .desk-body details { color: var(--muted); font-size: .9rem; }
 .desk-body summary { width: fit-content; cursor: pointer; }
 #desk-detail { margin-top: .75rem; }
@@ -301,7 +304,7 @@ dialog::backdrop { background: #060b12be; }
 .chat-events time { color: var(--muted); font-variant-numeric: tabular-nums; }
 .chat-messages {
   display: grid; grid-template-columns: minmax(0, 1fr); align-content: start; gap: .65rem;
-  min-height: 8rem; max-height: min(48dvh, 34rem);
+  flex: auto; min-height: 4.5rem; max-height: min(48dvh, 34rem);
   overflow: auto; padding: .85rem;
   border: 1px solid var(--line); border-radius: .56rem;
   background: #101922;
@@ -341,7 +344,7 @@ dialog::backdrop { background: #060b12be; }
 }
 .chat-actions { display: flex; gap: .75rem; align-items: center; justify-content: space-between; }
 .chat-actions .action-button { margin-left: auto; flex-shrink: 0; }
-#desk-unlock { justify-self: start; }
+#desk-unlock { align-self: start; }
 .form-grid { display: grid; gap: .8rem; }
 .form-grid label { display: grid; gap: .28rem; color: #d0dce1; }
 .form-grid p, .form-help { color: var(--muted); font-size: .92rem; }
