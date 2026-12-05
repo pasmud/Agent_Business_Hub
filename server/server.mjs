@@ -5,6 +5,7 @@ import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { createCodexSource } from "./codex-sessions.mjs";
+import { CodexChatError, queueCodexMessage, readRecentMessages } from "./codex-chat.mjs";
 import { createLayoutStore, LayoutError } from "./layout.mjs";
 
 const STATIC_FILES = new Map([
@@ -12,8 +13,10 @@ const STATIC_FILES = new Map([
   ["/office.css", ["office.css", "text/css; charset=utf-8"]],
   ["/office.js", ["office.js", "text/javascript; charset=utf-8"]],
 ]);
-const MAX_BODY_BYTES = 8192;
+const MAX_BODY_BYTES = 32768;
+const MAX_PROMPT_LENGTH = 4000;
 const LOCAL_ADDRESS = "127.0.0.1";
+const CHAT_ROUTE = /^\/api\/chats\/([a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12})$/i;
 
 function hash(value) {
   return createHash("sha256").update(value).digest();
@@ -54,10 +57,22 @@ export function createHub({
   codexHome = process.env.CODEX_HOME || join(homedir(), ".codex"),
   dataDir = process.env.AGENT_HUB_DATA_DIR || join(homedir(), ".agent-business-hub"),
   adminToken = process.env.AGENT_HUB_ADMIN_TOKEN || randomBytes(18).toString("base64url"),
+  queueMessage = queueCodexMessage,
 } = {}) {
-  const readCodex = createCodexSource(codexHome);
+  const codex = createCodexSource(codexHome);
   const layout = createLayoutStore(join(dataDir, "layout.json"));
   const proof = hash(adminToken);
+  const queueing = new Set();
+
+  function requireAdmin(request, origin) {
+    if (request.method === "POST" && request.headers.origin !== origin) {
+      throw new LayoutError("Open the office directly to use its controls.", 403);
+    }
+    const authorization = request.headers.authorization ?? "";
+    if (!authorization.startsWith("Bearer ") || !timingSafeEqual(proof, hash(authorization.slice(7)))) {
+      throw new LayoutError("Enter the admin code shown when the hub started.", 401);
+    }
+  }
 
   const server = createServer(async (request, response) => {
     response.setHeader("Cache-Control", "no-store");
@@ -83,28 +98,51 @@ export function createHub({
       }
 
       if (request.method === "GET" && path === "/api/office") {
-        const [source, savedLayout] = await Promise.all([readCodex(), layout.read()]);
+        const [source, savedLayout] = await Promise.all([codex.list(), layout.read()]);
         return json(response, 200, { ...source, layout: savedLayout });
       }
 
       if (request.method === "POST" && (path === "/api/admin" || path === "/api/layout")) {
-        if (request.headers.origin !== origin) {
-          return json(response, 403, { error: "Open the office directly to manage its layout." });
-        }
-        const authorization = request.headers.authorization ?? "";
-        if (!authorization.startsWith("Bearer ") || !timingSafeEqual(proof, hash(authorization.slice(7)))) {
-          return json(response, 401, { error: "Enter the admin code shown when the hub started." });
-        }
+        requireAdmin(request, origin);
         if (path === "/api/admin") return json(response, 200, { admin: true });
 
         const { revision, action } = await readBody(request);
-        const { projects } = await readCodex();
+        const { projects } = await codex.list();
         return json(response, 200, { layout: await layout.change(revision, action, projects) });
+      }
+
+      const chatRoute = CHAT_ROUTE.exec(path);
+      if (chatRoute && (request.method === "GET" || request.method === "POST")) {
+        requireAdmin(request, origin);
+        const threadId = chatRoute[1].toLowerCase();
+        const session = await codex.findSession(threadId);
+        if (!session) throw new CodexChatError("This chat is no longer in the local session folder.", 404);
+
+        if (request.method === "GET") {
+          return json(response, 200, { messages: await readRecentMessages(session.path) });
+        }
+
+        const body = await readBody(request);
+        const prompt = typeof body.prompt === "string" ? body.prompt.trim() : "";
+        if (!prompt || prompt.length > MAX_PROMPT_LENGTH || prompt.includes("\0")) {
+          throw new CodexChatError("Write a message between 1 and 4,000 characters.", 400);
+        }
+        if (queueing.has(threadId)) throw new CodexChatError("A prompt is still being queued for this chat.", 409);
+
+        queueing.add(threadId);
+        try {
+          await queueMessage({ codexHome, threadId, prompt });
+        } finally {
+          queueing.delete(threadId);
+        }
+        return json(response, 202, { status: "queued" });
       }
 
       return json(response, 404, { error: "That page isn't part of the office." });
     } catch (error) {
-      if (error instanceof LayoutError) return json(response, error.status, { error: error.message });
+      if (error instanceof LayoutError || error instanceof CodexChatError) {
+        return json(response, error.status, { error: error.message });
+      }
       console.error("Office request failed", error.code ?? error.name);
       return json(response, 500, { error: "The office couldn't read its local data. Check the server console." });
     }

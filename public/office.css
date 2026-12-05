@@ -247,7 +247,7 @@ dialog {
   padding: 0;
 }
 dialog::backdrop { background: #060b12be; }
-.desk-dialog { width: 28rem; margin: 1rem 1rem 1rem auto; }
+.desk-dialog { width: 41rem; margin: 1rem 1rem 1rem auto; }
 .manager-dialog { width: 47rem; }
 .dialog-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; padding: 1.1rem 1.25rem; border-bottom: 1px solid var(--line); }
 .dialog-header h2 { font-size: 1.42rem; line-height: 1.2; letter-spacing: -.03em; overflow-wrap: anywhere; }
@@ -261,6 +261,37 @@ dialog::backdrop { background: #060b12be; }
 .metadata dt { margin-bottom: .25rem; color: var(--muted); font-size: .86rem; }
 .metadata dd { display: flex; gap: .4rem; align-items: center; margin: 0; overflow-wrap: anywhere; }
 .metadata code { font-size: .84rem; }
+.desk-body { display: grid; gap: .8rem; }
+.desk-body details { color: var(--muted); font-size: .9rem; }
+.desk-body summary { width: fit-content; cursor: pointer; }
+#desk-detail { margin-top: .75rem; }
+.chat-messages {
+  display: grid; align-content: start; gap: .65rem;
+  min-height: 8rem; max-height: min(48dvh, 34rem);
+  overflow: auto; padding: .85rem;
+  border: 1px solid var(--line); border-radius: .56rem;
+  background: #101922;
+}
+.chat-bubble {
+  min-width: 0; max-width: 94%; justify-self: start;
+  padding: .55rem .7rem;
+  border-radius: .48rem; border: 1px solid #36505b; background: #1e313c;
+}
+.chat-bubble.user { justify-self: end; border-color: #3b6357; background: #22423e; }
+.chat-bubble strong { display: block; margin-bottom: .26rem; color: var(--mint); font-size: .84rem; }
+.chat-bubble p { white-space: pre-wrap; overflow-wrap: anywhere; font-size: .94rem; line-height: 1.52; }
+.chat-status { color: var(--muted); font-size: .9rem; line-height: 1.4; }
+.chat-status:empty { display: none; }
+.chat-status.is-error { color: var(--warm); }
+.chat-composer { display: grid; gap: .42rem; }
+.chat-composer textarea {
+  width: 100%; min-width: 0; max-height: 12rem; resize: vertical;
+  padding: .65rem; color: var(--text); background: #0c151d;
+  border: 1px solid #415864; border-radius: .44rem; font: inherit;
+}
+.chat-actions { display: flex; gap: .75rem; align-items: center; justify-content: space-between; }
+.chat-actions .action-button { margin-left: auto; flex-shrink: 0; }
+#desk-unlock { justify-self: start; }
 .form-grid { display: grid; gap: .8rem; }
 .form-grid label { display: grid; gap: .28rem; color: #d0dce1; }
 .form-grid p, .form-help { color: var(--muted); font-size: .92rem; }

@@ -64,7 +64,23 @@
       </div>
       <form method="dialog"><button type="submit" class="close-button" aria-label="Close chat details">×</button></form>
     </header>
-    <div id="desk-detail" class="dialog-body"></div>
+    <div class="dialog-body desk-body">
+      <details id="desk-session">
+        <summary>Session details</summary>
+        <div id="desk-detail"></div>
+      </details>
+      <p id="desk-feed-status" class="chat-status" role="status"></p>
+      <div id="desk-messages" class="chat-messages" role="log" aria-label="Recent messages" tabindex="0" hidden></div>
+      <button id="desk-unlock" class="action-button" type="button" hidden>Unlock desk chat</button>
+      <form id="desk-prompt-form" class="chat-composer" hidden>
+        <label for="desk-prompt">Message to Codex</label>
+        <textarea id="desk-prompt" rows="3" maxlength="4000" required></textarea>
+        <div class="chat-actions">
+          <p id="desk-send-status" class="chat-status" role="status"></p>
+          <button id="desk-send" class="action-button" type="submit">Send to Codex</button>
+        </div>
+      </form>
+    </div>
   </dialog>
 
   <dialog id="manager" class="manager-dialog" aria-labelledby="manager-title">

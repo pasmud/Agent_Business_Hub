@@ -13,6 +13,14 @@ const elements = {
   deskTitle: document.querySelector("#desk-title"),
   deskContext: document.querySelector("#desk-context"),
   deskDetail: document.querySelector("#desk-detail"),
+  deskSession: document.querySelector("#desk-session"),
+  deskFeedStatus: document.querySelector("#desk-feed-status"),
+  deskMessages: document.querySelector("#desk-messages"),
+  deskUnlock: document.querySelector("#desk-unlock"),
+  deskForm: document.querySelector("#desk-prompt-form"),
+  deskPrompt: document.querySelector("#desk-prompt"),
+  deskSend: document.querySelector("#desk-send"),
+  deskSendStatus: document.querySelector("#desk-send-status"),
   manager: document.querySelector("#manager"),
   managerNotice: document.querySelector("#manager-notice"),
   managerContent: document.querySelector("#manager-content"),
@@ -28,6 +36,11 @@ let statusFilter = "all";
 let adminCode = "";
 let managedProject;
 let openedDesk;
+let deskGeneration = 0;
+let transcriptRequest;
+let transcriptSignature = "";
+let unlockFromDesk = false;
+const queuedRequests = new Set();
 let draggedRoom;
 let updatingLayout = false;
 let pollInFlight = false;
@@ -210,9 +223,132 @@ function drawDeskDetails() {
 
 function openDesk(id) {
   openedDesk = id;
+  deskGeneration++;
+  transcriptSignature = "";
+  elements.deskSession.open = false;
+  elements.deskForm.reset();
+  elements.deskMessages.replaceChildren();
+  deskStatus(elements.deskFeedStatus, adminCode ? "Loading recent messages…" : "");
+  deskStatus(elements.deskSendStatus, "");
   drawDeskDetails();
+  drawDeskControls();
   elements.desk.showModal();
+  void refreshDeskChat();
 }
+
+function deskStatus(element, text, isError = false) {
+  element.textContent = text;
+  element.classList.toggle("is-error", isError);
+}
+
+function drawDeskControls() {
+  elements.deskUnlock.hidden = Boolean(adminCode);
+  elements.deskForm.hidden = !adminCode;
+  elements.deskMessages.hidden = !adminCode;
+  elements.deskSend.disabled = queuedRequests.has(openedDesk);
+  if (!adminCode) deskStatus(elements.deskFeedStatus, "Unlock office management to read and send chat messages.");
+}
+
+function chatUrl(threadId) {
+  return "/api/chats/" + encodeURIComponent(threadId);
+}
+
+function drawTranscript(messages) {
+  const signature = JSON.stringify(messages);
+  if (signature === transcriptSignature) return;
+  const pane = elements.deskMessages;
+  const atEnd = !transcriptSignature || pane.scrollHeight - pane.clientHeight - pane.scrollTop < 30;
+  transcriptSignature = signature;
+  pane.replaceChildren();
+  if (!messages.length) {
+    const empty = document.createElement("p");
+    empty.className = "chat-status";
+    empty.textContent = "This chat has no recent saved text messages.";
+    pane.append(empty);
+    return;
+  }
+  for (const message of messages) {
+    const bubble = document.createElement("article");
+    const author = document.createElement("strong");
+    const content = document.createElement("p");
+    bubble.className = message.role === "user" ? "chat-bubble user" : "chat-bubble";
+    author.textContent = message.role === "user" ? "You" : "Codex";
+    content.textContent = message.text;
+    bubble.append(author, content);
+    pane.append(bubble);
+  }
+  if (atEnd) pane.scrollTop = pane.scrollHeight;
+}
+
+function expireOfficeAccess() {
+  adminCode = "";
+  transcriptSignature = "";
+  elements.deskMessages.replaceChildren();
+  drawOffice();
+  drawDeskControls();
+}
+
+async function refreshDeskChat() {
+  if (!openedDesk || !elements.desk.open || !adminCode) return;
+  const generation = deskGeneration;
+  if (transcriptRequest === generation) return;
+  transcriptRequest = generation;
+  try {
+    const { messages } = await request(chatUrl(openedDesk), { headers: { Authorization: "Bearer " + adminCode } });
+    if (generation !== deskGeneration) return;
+    drawTranscript(messages);
+    deskStatus(elements.deskFeedStatus, "");
+  } catch (error) {
+    if (generation !== deskGeneration) return;
+    if (error.status === 401) expireOfficeAccess();
+    else deskStatus(elements.deskFeedStatus, error.message, true);
+  } finally {
+    if (transcriptRequest === generation) transcriptRequest = undefined;
+  }
+}
+
+elements.deskForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const chat = openedDesk;
+  const generation = deskGeneration;
+  const prompt = elements.deskPrompt.value.trim();
+  if (!chat || !adminCode || queuedRequests.has(chat)) return;
+  if (!prompt) {
+    deskStatus(elements.deskSendStatus, "Write a message to Codex.", true);
+    elements.deskPrompt.focus();
+    return;
+  }
+  queuedRequests.add(chat);
+  drawDeskControls();
+  deskStatus(elements.deskSendStatus, "Queueing your message…");
+  try {
+    await request(chatUrl(chat), {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + adminCode },
+      body: JSON.stringify({ prompt }),
+    });
+    if (generation === deskGeneration) {
+      if (elements.deskPrompt.value.trim() === prompt) elements.deskPrompt.value = "";
+      deskStatus(elements.deskSendStatus, "Queued. Open the chat in Codex if it’s closed.");
+      void refreshDeskChat();
+    }
+  } catch (error) {
+    if (generation === deskGeneration) {
+      if (error.status === 401) expireOfficeAccess();
+      deskStatus(elements.deskSendStatus, error.message, true);
+    }
+  } finally {
+    queuedRequests.delete(chat);
+    if (elements.desk.open) drawDeskControls();
+  }
+});
+
+elements.desk.addEventListener("close", () => {
+  deskGeneration++;
+  openedDesk = undefined;
+  elements.deskMessages.replaceChildren();
+  elements.deskForm.reset();
+});
 
 function floorOptions(selected) {
   return office.layout.floors.map((floor) =>
@@ -358,6 +494,14 @@ document.addEventListener("keydown", (event) => {
 });
 
 elements.manage.addEventListener("click", () => {
+  unlockFromDesk = false;
+  elements.managerNotice.hidden = true;
+  drawManager();
+  elements.manager.showModal();
+});
+
+elements.deskUnlock.addEventListener("click", () => {
+  unlockFromDesk = true;
   elements.managerNotice.hidden = true;
   drawManager();
   elements.manager.showModal();
@@ -384,8 +528,16 @@ elements.managerContent.addEventListener("submit", async (event) => {
       await request("/api/admin", { method: "POST", headers: { Authorization: "Bearer " + code } });
       adminCode = code;
       drawOffice();
-      drawManager();
-      message("Office management unlocked.");
+      if (unlockFromDesk && elements.desk.open) {
+        elements.manager.close();
+        drawDeskControls();
+        deskStatus(elements.deskFeedStatus, "Loading recent messages…");
+        void refreshDeskChat();
+        elements.deskPrompt.focus();
+      } else {
+        drawManager();
+        message("Office management unlocked.");
+      }
     } catch (error) {
       message(error.message, true);
     }
@@ -449,3 +601,4 @@ elements.floorNav.addEventListener("drop", async (event) => {
 
 await refreshOffice();
 setInterval(refreshOffice, 5000);
+setInterval(refreshDeskChat, 2000);
