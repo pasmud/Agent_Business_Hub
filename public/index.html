@@ -88,9 +88,12 @@
       <div id="desk-messages" class="chat-messages" role="log" aria-label="Recent messages" tabindex="0" hidden></div>
       <button id="desk-unlock" class="action-button" type="button" hidden>Unlock desk chat</button>
       <form id="desk-prompt-form" class="chat-composer" hidden>
-        <label for="desk-prompt">Message to Codex</label>
-        <textarea id="desk-prompt" rows="3" maxlength="4000" required></textarea>
+        <label id="desk-prompt-label" for="desk-prompt">Message</label>
+        <textarea id="desk-prompt" rows="3" maxlength="4000"></textarea>
+        <ul id="desk-image-previews" class="chat-image-previews" aria-label="Attached images" hidden></ul>
+        <input id="desk-image-input" type="file" multiple hidden>
         <div class="chat-actions">
+          <button id="desk-attach" class="text-button" type="button" title="Choose images, or drop or paste them into the chat">Attach images</button>
           <p id="desk-send-status" class="chat-status" role="status"></p>
           <button id="desk-send" class="action-button" type="submit">Send to Codex</button>
         </div>

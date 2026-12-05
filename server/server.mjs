@@ -8,14 +8,18 @@ import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { createCodexSource } from "./codex-sessions.mjs";
 import { CodexChatError, createSavedChatReader, queueCodexMessage, readQueueStatus } from "./codex-chat.mjs";
+import { MAX_IMAGE_DATA_LENGTH, validImageUpload } from "./chat-images.mjs";
 import { createLayoutStore, LayoutError } from "./layout.mjs";
+import { IMAGE_LIMIT_TEXT } from "../public/chat-images.js";
 
 const STATIC_FILES = new Map([
   ["/", ["index.html", "text/html; charset=utf-8"]],
   ["/office.css", ["office.css", "text/css; charset=utf-8"]],
   ["/office.js", ["office.js", "text/javascript; charset=utf-8"]],
+  ["/chat-images.js", ["chat-images.js", "text/javascript; charset=utf-8"]],
 ]);
 const MAX_BODY_BYTES = 32768;
+const MAX_CHAT_BODY_BYTES = MAX_BODY_BYTES + MAX_IMAGE_DATA_LENGTH;
 const MAX_PROMPT_LENGTH = 4000;
 const LOCAL_ADDRESS = "127.0.0.1";
 const CHAT_ROUTE = /^\/api\/chats\/([a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12})$/i;
@@ -35,14 +39,14 @@ function json(response, status, value) {
   send(response, status, "application/json; charset=utf-8", JSON.stringify(value));
 }
 
-async function readBody(request) {
+async function readBody(request, limit = MAX_BODY_BYTES) {
   const contentType = (request.headers["content-type"] ?? "").split(";", 1)[0].trim();
   if (contentType !== "application/json") throw new LayoutError("Expected a JSON office change.", 415);
   const chunks = [];
   let bytes = 0;
   for await (const chunk of request.iterator({ destroyOnReturn: false })) {
     bytes += chunk.length;
-    if (bytes > MAX_BODY_BYTES) {
+    if (bytes > limit) {
       request.resume();
       throw new LayoutError("The office change is too large.", 413);
     }
@@ -168,16 +172,21 @@ export function createHub({
           return json(response, 200, await read());
         }
 
-        const body = await readBody(request);
+        const body = await readBody(request, MAX_CHAT_BODY_BYTES);
         const prompt = typeof body.prompt === "string" ? body.prompt.trim() : "";
-        if (!prompt || prompt.length > MAX_PROMPT_LENGTH || prompt.includes("\0")) {
+        const images = body.images === undefined ? [] : body.images;
+        if (!validImageUpload(images)) throw new CodexChatError(IMAGE_LIMIT_TEXT, 400);
+        if (!prompt && !images.length) throw new CodexChatError("Write a message or attach an image.", 400);
+        if (prompt.length > MAX_PROMPT_LENGTH || prompt.includes("\0")) {
           throw new CodexChatError("Write a message between 1 and 4,000 characters.", 400);
         }
         if (queueing.has(threadId)) throw new CodexChatError("A prompt is still being queued for this chat.", 409);
 
         queueing.add(threadId);
         try {
-          await queueMessage({ codexHome, threadId, prompt });
+          const submission = { codexHome, threadId, prompt };
+          if (images.length) submission.images = images;
+          await queueMessage(submission);
         } finally {
           queueing.delete(threadId);
         }

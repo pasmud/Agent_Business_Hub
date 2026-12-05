@@ -19,9 +19,11 @@ Use the floor navigator or search to find a chat. Click its desk, or focus it an
 
 Open a desk and unlock office management to send a follow-up and see saved Codex messages. Assistant replies appear automatically with Markdown formatting. The activity panel shows when a turn starts, tools run, or a reply is saved. Expand **Recent activity** to see the last recorded events.
 
+The composer shows the project room and chat name. Saved messages display their timestamps in the browser’s local time. Use **Attach images**, drag files onto the desk chat, or paste a screenshot into the composer. You can submit up to four PNG, JPEG, or WebP images with 8 MB total per message. Codex queues them with the optional text on the same chat.
+
 The hub uses the Codex CLI’s `queue` command to submit prompts to the same chat ID. The **Waiting for Codex** status shows how many prompts are waiting to be picked up. Open the original chat in Codex if it needs to resume.
 
-Use a Codex CLI that supports `codex queue`. On Windows, set `AGENT_HUB_CODEX_BIN` to a compatible `codex.exe` if the hub can’t find it on your path.
+Use a Codex CLI that supports `codex queue`. Image messages use the App Server’s `thread/queue/add` method. On Windows, set `AGENT_HUB_CODEX_BIN` to a compatible `codex.exe` if the hub can’t find it on your path.
 
 ### Manage the office
 
