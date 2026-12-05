@@ -18,6 +18,7 @@ export function createActivity() {
   let turnId;
   let active = false;
   let finalSaved = false;
+  let model;
 
   function note(kind, at) {
     events.push({ kind, at });
@@ -40,6 +41,9 @@ export function createActivity() {
     const kind = payload?.type;
     const time = Date.parse(record.timestamp);
     const at = Number.isFinite(time) ? time : null;
+    const observedModel = type === "turn_context" ? payload?.model
+      : kind === "thread_settings_applied" ? payload.thread_settings?.model : undefined;
+    if (typeof observedModel === "string" && observedModel.length <= 160) model = observedModel;
 
     if (type === "event_msg" && TURN_START.has(kind)) {
       active = true;
@@ -81,7 +85,11 @@ export function createActivity() {
 
   function read(stale) {
     const current = active ? stale ? "unknown" : finalSaved ? "reply" : [...calls.values()].at(-1) ?? state : state;
-    return { state: current, events: [...events] };
+    return {
+      state: current, events: [...events],
+      ...(model ? { model } : {}),
+      ...(active && !stale && turnId ? { turnId } : {}),
+    };
   }
 
   return { observe, read };

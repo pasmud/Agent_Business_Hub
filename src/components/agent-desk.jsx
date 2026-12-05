@@ -1,12 +1,19 @@
-import React, { useEffect, useRef, useState } from "react";
-import { ArrowUp, AudioLines, File, LockKeyhole, Paperclip, X } from "lucide-react";
+import React, { memo, useId, useRef, useState } from "react";
+import { ArrowUp, AudioLines, ChevronLeft, ChevronRight, File, LockKeyhole, Mic, MicOff, PanelTop, Paperclip, Pencil, X } from "lucide-react";
 import { Button } from "@/components/glass/button";
 import { Badge } from "@/components/glass/badge";
 import { ChatBubble, ChatMessage, ChatMeta, ChatThread, ChatTyping } from "@/components/glass/chat";
 import { Textarea } from "@/components/glass/textarea";
 import { OfficeDialog } from "@/components/glass/office-dialog";
+import { Card } from "@/components/glass/card";
+import { DeskControls } from "@/components/desk-controls";
+import { useDeskSize } from "@/components/desk-resize";
+import { MarkdownReply } from "@/components/markdown-reply";
+import { useDictation } from "@/hooks/use-dictation";
+import { useDeskFeed } from "@/hooks/use-desk-feed";
+import { changeDraft, leaveEdit, readDraft, useDraft } from "@/lib/drafts";
 import { api, chatPath, count, statusLabels, timeFormat } from "@/lib/office";
-import { attachmentMediaType, FILE_LIMIT_TEXT, MAX_FILES, MAX_FILE_BYTES } from "../../public/chat-attachments.js";
+import { attachmentMediaType, FILE_LIMIT_TEXT, MAX_FILES, MAX_FILE_BYTES, splitLocalAttachments } from "../../public/chat-attachments.js";
 import { MAX_IMAGE_BYTES } from "../../public/chat-images.js";
 
 const labels = {
@@ -19,61 +26,6 @@ const labels = {
 };
 const working = new Set(["thinking", "command", "edit", "tool"]);
 const activityTime = new Intl.DateTimeFormat(undefined, { timeStyle: "medium" });
-
-function useDeskFeed(id, token, onUnauthorized) {
-  const [feed, setFeed] = useState();
-  const [connection, setConnection] = useState("Connecting…");
-  const [error, setError] = useState("");
-
-  useEffect(() => {
-    if (!token) return;
-    const controller = new AbortController();
-    const { signal } = controller;
-    let retry;
-    setConnection("Connecting…");
-    setError("");
-
-    async function connect() {
-      try {
-        const response = await fetch(chatPath(id) + "?watch=1", {
-          signal, headers: { Authorization: "Bearer " + token },
-        });
-        if (signal.aborted) return;
-        if (response.status === 401) return onUnauthorized();
-        if (response.status === 404) {
-          setError("This chat is no longer in the local session folder.");
-          setConnection("Unavailable");
-          return;
-        }
-        if (!response.ok || !response.body) throw new Error("Could not connect to the desk.");
-        let buffer = "";
-        for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
-          if (signal.aborted) return;
-          const lines = (buffer + chunk).split("\n");
-          buffer = lines.pop();
-          for (const line of lines) {
-            const snapshot = JSON.parse(line);
-            if (snapshot.messages) {
-              setFeed(snapshot);
-              setConnection("Live");
-            }
-          }
-        }
-      } catch {
-        // Retain the saved transcript during a temporary disconnect.
-      }
-      if (!signal.aborted) {
-        setConnection("Reconnecting…");
-        retry = setTimeout(connect, 1200);
-      }
-    }
-
-    void connect();
-    return () => { controller.abort(); clearTimeout(retry); };
-  }, [id, token, onUnauthorized]);
-
-  return { feed, connection, error };
-}
 
 function readFile(file) {
   return new Promise((resolve, reject) => {
@@ -91,26 +43,16 @@ function readFile(file) {
   });
 }
 
-function splitUserMessage(text) {
-  const marker = "Attached files\n";
-  const separator = text.lastIndexOf("\n\n" + marker);
-  if (separator < 0 && !text.startsWith(marker)) return { text, files: [] };
-  const start = separator < 0 ? 0 : separator + 2;
-  // The hub adds these paths when it queues local documents for Codex.
-  const files = text.slice(start + marker.length).split("\n").map((line) =>
-    /^- (?:[a-z]:[\\/]|[\\/]).*[\\/]attachments[\\/]upload-[\w-]+[\\/]\d+-([^\\/\r\n]+)$/i.exec(line)?.[1]);
-  return files.every(Boolean) ? { text: text.slice(0, start).trimEnd(), files } : { text, files: [] };
-}
-
-function DeskMessage({ message, grouped }) {
-  const speaker = message.role === "user" ? "You" : "Codex";
+const DeskMessage = memo(function DeskMessage({ message, grouped, agentName, onEdit, editDisabled }) {
+  const isUser = message.role === "user";
+  const speaker = isUser ? "You" : agentName;
   const time = Number.isFinite(message.sentAt) ? new Date(message.sentAt) : undefined;
-  const { text, files } = message.role === "user" ? splitUserMessage(message.text) : { text: message.text, files: [] };
+  const { text, files } = isUser ? splitLocalAttachments(message.text) : { text: message.text, files: [] };
   return (
     <ChatMessage from={message.role} name={speaker} grouped={grouped}>
       <ChatBubble className="message-bubble">
-        {text && (message.html && message.role === "assistant"
-          ? <div className="chat-markdown" dangerouslySetInnerHTML={{ __html: message.html }} />
+        {text && (message.html && !isUser
+          ? <MarkdownReply html={message.html} />
           : <p className="preserve-lines">{text}</p>)}
         {files.length > 0 && <div className="saved-documents">
           {files.map((name, index) => <span key={index} className="attachment-pill"><File /> {name}</span>)}
@@ -124,9 +66,32 @@ function DeskMessage({ message, grouped }) {
         )}
         {message.audioCount > 0 && <span className="attachment-pill"><AudioLines /> {count(message.audioCount, "audio attachment")}</span>}
       </ChatBubble>
-      <ChatMeta time={time}>{time ? speaker + " · " + timeFormat.format(time) : speaker}</ChatMeta>
+      <ChatMeta time={time}>
+        {time ? speaker + " · " + timeFormat.format(time) : speaker}
+        {isUser && <Button type="button" size="icon-xs" variant="ghost" title="Edit and resend"
+          aria-label="Edit and resend" disabled={editDisabled} onClick={() => onEdit(text, Boolean(files.length || message.images?.length || message.audioCount))}>
+          <Pencil aria-hidden />
+        </Button>}
+      </ChatMeta>
     </ChatMessage>
   );
+});
+
+export function deskState(chat) {
+  return chat.status === "working" ? "working" : chat.replyCompletedAt ? "done" : chat.status === "unknown" ? "unknown" : "idle";
+}
+
+export const deskStateLabels = { working: "Working", done: "Done", idle: "Idle", unknown: "State unknown" };
+
+function DeskStatus({ chat, activity }) {
+  let state = deskState(chat);
+  if (working.has(activity?.state) || activity?.state === "input") state = "working";
+  if (["reply", "complete"].includes(activity?.state)) state = "done";
+  if (activity?.state === "interrupted") state = "idle";
+  if (activity?.state === "unknown") state = "unknown";
+  return <span className="desk-window-status" role="status" aria-label={deskStateLabels[state]} title={deskStateLabels[state]}>
+    <i className="status-dot" data-state={state} aria-hidden />
+  </span>;
 }
 
 function Activity({ activity, queue, connection, state }) {
@@ -157,25 +122,54 @@ function Activity({ activity, queue, connection, state }) {
   );
 }
 
-export function AgentDesk({ chat, room, token, onClose, onUnlock, onUnauthorized }) {
-  const { feed, connection, error } = useDeskFeed(chat.id, token, onUnauthorized);
+export function AgentDesk(props) {
+  const size = useDeskSize();
+  const deskFeed = useDeskFeed(props.chat.id, props.token, props.onUnauthorized);
+  return <DeskWindow {...props} size={size} deskFeed={deskFeed} />;
+}
+
+export function DeskWindow({ chat, room, token, onClose, onUnlock, onUnauthorized, onDock, onBefore, onAfter, size, deskFeed }) {
+  const { feed, connection, error } = deskFeed;
+  const composerId = useId();
   const picker = useRef(null);
-  const inFlight = useRef(false);
-  const [prompt, setPrompt] = useState("");
-  const [files, setFiles] = useState([]);
-  const [starting, setStarting] = useState(false);
-  const [reading, setReading] = useState(false);
+  const textarea = useRef(null);
+  const { text: prompt, files, sending: starting, reading, edit } = useDraft(chat.id);
+  const [queueRevision, setQueueRevision] = useState(0);
   const [drop, setDrop] = useState(false);
   const [notice, setNotice] = useState("");
-  const busy = reading || starting;
-  const { messages = [], activity, queue } = feed ?? {};
+  const [success, setSuccess] = useState("");
+  const { messages = [], activity, queue } = (token && feed) || {};
   const state = queue?.pending > 0 && !working.has(activity?.state) && activity?.state !== "input"
     ? "queued" : activity?.state;
+  const busy = reading || starting;
+  const editingQueue = edit?.kind === "queued";
+  const update = (changes) => changeDraft(chat.id, (draft) => ({ ...draft, ...changes }));
+  const voice = useDictation((words) => {
+    changeDraft(chat.id, (draft) => {
+      if (draft.sending) return draft;
+      const gap = draft.text && !/\s$/.test(draft.text) ? " " : "";
+      return { ...draft, text: (draft.text + gap + words).slice(0, 4000) };
+    });
+  }, setNotice);
+
+  function beginEdit(kind, text, options = {}) {
+    const current = readDraft(chat.id);
+    if (busy || current.edit) return;
+    update({ text: text.slice(0, 4000), files: [], edit: { kind, ...options, previousText: current.text, previousFiles: current.files } });
+    setNotice("");
+    setSuccess("");
+    textarea.current?.focus();
+  }
+
+  function cancelEdit() {
+    changeDraft(chat.id, (current) => current.edit ? leaveEdit(current) : current);
+  }
 
   async function attach(selection) {
-    if (!token || busy || !selection.length) return;
+    const current = readDraft(chat.id);
+    if (!token || current.sending || current.reading || current.edit?.kind === "queued" || !selection.length) return;
     const next = [...selection];
-    const all = [...files.map(({ file }) => file), ...next];
+    const all = [...current.files.map(({ file }) => file), ...next];
     const bytes = all.reduce((total, file) => total + file.size, 0);
     const imageBytes = all.filter(({ name }) => attachmentMediaType(name)?.startsWith("image/"))
       .reduce((total, file) => total + file.size, 0);
@@ -184,38 +178,41 @@ export function AgentDesk({ chat, room, token, onClose, onUnlock, onUnauthorized
       setNotice(FILE_LIMIT_TEXT);
       return;
     }
-    setReading(true);
+    update({ reading: true });
     setNotice("");
     try {
       const uploads = await Promise.all(next.map(readFile));
-      setFiles((current) => [...current, ...uploads]);
+      changeDraft(chat.id, (draft) => ({ ...draft, files: [...draft.files, ...uploads] }));
     } catch {
       setNotice("Couldn’t read the selected files.");
     } finally {
-      setReading(false);
+      update({ reading: false });
     }
   }
 
   async function send(event) {
     event.preventDefault();
-    if (inFlight.current || busy) return;
-    const text = prompt.trim();
-    if (!text && !files.length) return;
-    inFlight.current = true;
-    setStarting(true);
+    const current = readDraft(chat.id);
+    const text = current.text.trim();
+    if (!token || current.sending || current.reading || (!text && !current.files.length && !current.edit?.attachments)) return;
+    const queuedEdit = current.edit?.kind === "queued";
+    update({ sending: true });
     setNotice("");
+    setSuccess("");
     try {
-      await api(chatPath(chat.id), {
-        method: "POST", token, body: { prompt: text, files: files.map(({ file, data }) => ({ name: file.name, data })) },
-      });
-      setPrompt((current) => current.trim() === text ? "" : current);
-      setFiles([]);
+      await api(chatPath(chat.id) + (queuedEdit ? "/queue" : ""), { method: "POST", token, body: queuedEdit
+        ? { type: "edit", id: current.edit.id, prompt: text }
+        : { prompt: text, files: current.files.map(({ file, data }) => ({ name: file.name, data })) } });
+      changeDraft(chat.id, (draft) => draft.edit
+        ? leaveEdit(draft)
+        : { ...draft, text: draft.text === current.text ? "" : draft.text, files: [] });
+      setQueueRevision((revision) => revision + 1);
+      setSuccess(queuedEdit ? "Queued prompt updated." : "Prompt queued.");
     } catch (problem) {
       if (problem.status === 401) onUnauthorized();
       setNotice(problem.message);
     } finally {
-      setStarting(false);
-      inFlight.current = false;
+      update({ sending: false });
     }
   }
 
@@ -226,16 +223,18 @@ export function AgentDesk({ chat, room, token, onClose, onUnlock, onUnauthorized
     setDrop(Boolean(token && !busy));
   }
 
-  return (
-    <OfficeDialog title={chat.title} subtitle={room.roomName} onClose={onClose} className="desk-dialog"
-      onDragOver={fileDrag}
-      onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setDrop(false); }}
-      onDrop={(event) => {
+  const dragEvents = {
+    onDragOver: fileDrag,
+    onDragLeave: (event) => { if (!event.currentTarget.contains(event.relatedTarget)) setDrop(false); },
+    onDrop: (event) => {
         if (!event.dataTransfer.types.includes("Files")) return;
         event.preventDefault();
         setDrop(false);
         void attach(event.dataTransfer.files);
-      }}>
+    },
+  };
+  const indicator = <DeskStatus chat={chat} activity={activity} />;
+  const body = <>
       <details className="session-details">
         <summary>Session details</summary>
         <dl>
@@ -247,15 +246,20 @@ export function AgentDesk({ chat, room, token, onClose, onUnlock, onUnauthorized
       </details>
       {token ? <>
         <Activity activity={activity} queue={queue} connection={connection} state={state} />
+        <DeskControls id={chat.id} title={chat.title} activity={activity} queue={queue} queueRevision={queueRevision}
+          token={token} busy={busy || Boolean(edit)} onUnauthorized={onUnauthorized}
+          onEdit={(item) => beginEdit("queued", item.text, { id: item.id, attachments: Boolean(item.files.length || item.mediaCount) })}
+          onWithdraw={(id) => { if (readDraft(chat.id).edit?.id === id && !readDraft(chat.id).sending) cancelEdit(); }} />
         {error && <p role="alert" className="inline-error">{error}</p>}
         <ChatThread className="desk-history" hasOlder={false} aria-label="Recent messages">
           {messages.map((message, index) => <DeskMessage key={message.role + "-" + (message.sentAt ?? index) + "-" + index}
-            message={message} grouped={index > 0 && messages[index - 1].role === message.role} />)}
+            message={message} agentName={chat.title} grouped={index > 0 && messages[index - 1].role === message.role}
+            editDisabled={busy || Boolean(edit)} onEdit={(text, hasMedia) => beginEdit("saved", text, { hasMedia })} />)}
           {!messages.length && <p className="history-empty">{feed ? "No recent saved messages." : "Loading recent messages…"}</p>}
           {connection === "Live" && working.has(state) &&
-            <ChatMessage from="assistant" name="Codex" className="working-message">
+            <ChatMessage from="assistant" name={chat.title} className="working-message">
               <div className="typing-line">
-                <ChatTyping aria-label={"Codex · " + labels[state]} />
+                <ChatTyping aria-label={chat.title + " · " + labels[state]} />
                 <span>{labels[state]}</span>
               </div>
             </ChatMessage>}
@@ -266,13 +270,18 @@ export function AgentDesk({ chat, room, token, onClose, onUnlock, onUnauthorized
           event.preventDefault();
           void attach(pasted);
         }}>
-          <label htmlFor="desk-message">Message to {room.roomName} | {chat.title}</label>
+          <label htmlFor={composerId}>Message to {room.roomName} | {chat.title}</label>
+          {edit && <div className="compose-edit">
+            <span>{editingQueue ? "Editing queued prompt" : "Revising a sent prompt"}</span>
+            <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={cancelEdit}>Cancel edit</Button>
+            {edit.hasMedia && <p>Attach any files you want to send with this revision.</p>}
+          </div>}
           {!!files.length && <ul className="draft-files" aria-label="Attached files">
             {files.map(({ id, file, preview }) => <li key={id} className="glass-subtle rounded-control">
               {preview ? <img src={preview} alt="" /> : <File aria-hidden />}
               <span title={file.name}>{file.name}</span>
               <Button type="button" variant="ghost" size="icon-xs" disabled={busy} aria-label={"Remove " + file.name}
-                onClick={() => setFiles((current) => current.filter((attachment) => attachment.id !== id))}><X /></Button>
+                onClick={() => update({ files: readDraft(chat.id).files.filter((attachment) => attachment.id !== id) })}><X /></Button>
             </li>)}
           </ul>}
           <div className="composer-field">
@@ -281,13 +290,29 @@ export function AgentDesk({ chat, room, token, onClose, onUnlock, onUnauthorized
               event.target.value = "";
             }} />
             <Button type="button" variant="secondary" size="icon-sm" aria-label="Attach files" title="Attach files"
-              disabled={busy} onClick={() => picker.current.click()}><Paperclip /></Button>
-            <Textarea id="desk-message" rows={1} maxRows={4} maxLength={4000} placeholder="Message"
-              value={prompt} onChange={(event) => setPrompt(event.target.value)} />
-            <Button type="submit" size="icon-sm" aria-label="Send to Codex" title="Send to Codex" loading={starting}
-              disabled={busy || (!prompt.trim() && !files.length)}><ArrowUp /></Button>
+              disabled={busy || editingQueue} onClick={() => picker.current.click()}><Paperclip /></Button>
+            <Textarea id={composerId} ref={textarea} rows={1} maxRows={4} maxLength={4000} placeholder="Message"
+              value={prompt} disabled={starting && Boolean(edit)} onChange={(event) => { setSuccess(""); update({ text: event.target.value }); }}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) {
+                  event.preventDefault();
+                  void send(event);
+                }
+              }} />
+            <Button type="button" size="icon-sm" variant={voice.listening ? "tinted" : "ghost"}
+              aria-label={voice.listening ? "Stop dictation" : "Dictate message"} aria-pressed={voice.listening}
+              title={voice.available ? (voice.listening ? "Stop dictation" : "Dictate with browser speech recognition") : "Dictation is unavailable in this browser"}
+              disabled={!voice.available || (busy && !voice.listening)}
+              onClick={() => { setNotice(""); setSuccess(""); voice.toggle(); }}>
+              {voice.listening ? <MicOff /> : <Mic />}
+            </Button>
+            <Button type="submit" size="icon-sm" aria-label={editingQueue ? "Update queued prompt" : edit ? "Send revised prompt" : "Send to " + chat.title}
+              title={editingQueue ? "Update queued prompt" : edit ? "Send revised prompt" : "Send message"} loading={starting}
+              disabled={busy || (!prompt.trim() && !files.length && !edit?.attachments)}><ArrowUp /></Button>
           </div>
+          {voice.listening && <p className="compose-listening" role="status"><i className="status-dot" data-state="working" /> Listening…</p>}
           {notice && <p className="inline-error" role="status">{notice}</p>}
+          {success && <p className="inline-success" role="status">{success}</p>}
         </form>
       </> : (
         <div className="desk-locked">
@@ -295,6 +320,28 @@ export function AgentDesk({ chat, room, token, onClose, onUnlock, onUnauthorized
           <Button type="button" onClick={onUnlock}><LockKeyhole /> Unlock desk chat</Button>
         </div>
       )}
-    </OfficeDialog>
-  );
+  </>;
+
+  if (size) return <OfficeDialog title={chat.title} subtitle={room.roomName} onClose={onClose}
+    className="desk-dialog" style={size.style} indicator={indicator} {...dragEvents}
+    actions={<Button type="button" size="sm" variant="tinted" title="Dock in workspace" aria-label="Dock chat" onClick={onDock}>
+      <PanelTop aria-hidden /><span className="dock-label">Dock chat</span>
+    </Button>}>
+    {body}
+    {size.handles}
+  </OfficeDialog>;
+
+  return <Card role="region" aria-label={chat.title + " chat"} material="solid" elevation="flat" size="sm" className="docked-desk" {...dragEvents}>
+    <header className="dialog-heading">
+      <div className="min-w-0"><p className="secondary-text">{room.roomName}</p><h2 title={chat.title}>{indicator}{chat.title}</h2></div>
+      <div className="dialog-actions">
+        <Button type="button" variant="ghost" size="icon-xs" disabled={!onBefore} onClick={onBefore}
+          aria-label={"Move " + chat.title + " earlier"} title="Move earlier"><ChevronLeft /></Button>
+        <Button type="button" variant="ghost" size="icon-xs" disabled={!onAfter} onClick={onAfter}
+          aria-label={"Move " + chat.title + " later"} title="Move later"><ChevronRight /></Button>
+        <Button type="button" variant="ghost" size="icon-xs" onClick={onClose} aria-label={"Undock " + chat.title} title="Undock chat"><X /></Button>
+      </div>
+    </header>
+    {body}
+  </Card>;
 }

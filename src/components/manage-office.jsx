@@ -1,17 +1,11 @@
 import React, { useState } from "react";
-import { ArrowDown, ArrowUp, ChevronDown, Plus, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/glass/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/glass/card";
 import { Input } from "@/components/glass/input";
 import { OfficeDialog } from "@/components/glass/office-dialog";
+import { Select } from "@/components/glass/select";
 import { api } from "@/lib/office";
-
-function Select({ children, ...props }) {
-  return <div className="native-select">
-    <select className="glass-focus bg-fill rounded-control" {...props}>{children}</select>
-    <ChevronDown aria-hidden />
-  </div>;
-}
 
 export function ManageOffice({ office, rooms, token, saving, onUnlock, onChange, onClose }) {
   const [notice, setNotice] = useState(null);

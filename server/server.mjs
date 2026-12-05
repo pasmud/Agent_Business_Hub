@@ -10,6 +10,7 @@ import { createCodexSource } from "./codex-sessions.mjs";
 import { CodexChatError, createSavedChatReader, queueCodexMessage, readQueueStatus } from "./codex-chat.mjs";
 import { MAX_FILE_UPLOAD_LENGTH, prepareFilePrompt, readFileUploads } from "./chat-attachments.mjs";
 import { validImageUpload } from "./chat-images.mjs";
+import { createCodexControls } from "./codex-controls.mjs";
 import { createLayoutStore, LayoutError } from "./layout.mjs";
 import { FILE_LIMIT_TEXT } from "../public/chat-attachments.js";
 import { IMAGE_LIMIT_TEXT } from "../public/chat-images.js";
@@ -24,7 +25,7 @@ const MAX_BODY_BYTES = 32768;
 const MAX_CHAT_BODY_BYTES = MAX_BODY_BYTES + MAX_FILE_UPLOAD_LENGTH;
 const MAX_PROMPT_LENGTH = 4000;
 const LOCAL_ADDRESS = "127.0.0.1";
-const CHAT_ROUTE = /^\/api\/chats\/([a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12})$/i;
+const CHAT_ROUTE = /^\/api\/chats\/([a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12})(?:\/(queue|controls))?$/i;
 const FEED_INTERVAL_MS = 650;
 const FEED_HEARTBEAT_MS = 10000;
 
@@ -63,30 +64,37 @@ async function readBody(request, limit = MAX_BODY_BYTES) {
   }
 }
 
-async function watchChat(response, read) {
-  let snapshot = await read();
-  if (response.destroyed) return;
-
+async function watchChats(response, readers) {
   const connection = new AbortController();
   const { signal } = connection;
   response.once("close", () => connection.abort());
   response.writeHead(200, { "Content-Type": "application/x-ndjson; charset=utf-8" });
-  let lastMessages;
-  let lastStatus;
+  const previous = new Map();
   let lastWrite = 0;
   try {
     while (!signal.aborted) {
-      const status = JSON.stringify([snapshot.activity, snapshot.queue]);
-      const updated = snapshot.messages !== lastMessages || status !== lastStatus;
-      if (updated || Date.now() - lastWrite >= FEED_HEARTBEAT_MS) {
-        lastMessages = snapshot.messages;
-        lastStatus = status;
+      const snapshots = await Promise.all(readers.map(async ({ id, read }) => {
+        try {
+          return { id, ...await read() };
+        } catch (error) {
+          if (id && error instanceof CodexChatError && error.status === 404) return { id, unavailable: true };
+          throw error;
+        }
+      }));
+      if (signal.aborted) break;
+      for (const snapshot of snapshots) {
+        const status = JSON.stringify([snapshot.activity, snapshot.queue, snapshot.unavailable]);
+        const last = previous.get(snapshot.id);
+        if (snapshot.messages === last?.messages && status === last?.status) continue;
+        previous.set(snapshot.id, { messages: snapshot.messages, status });
         lastWrite = Date.now();
-        const line = updated ? JSON.stringify(snapshot) : "{}";
-        if (!response.write(line + "\n")) await once(response, "drain", { signal });
+        if (!response.write(JSON.stringify(snapshot) + "\n")) await once(response, "drain", { signal });
+      }
+      if (Date.now() - lastWrite >= FEED_HEARTBEAT_MS) {
+        lastWrite = Date.now();
+        if (!response.write("{}\n")) await once(response, "drain", { signal });
       }
       await delay(FEED_INTERVAL_MS, undefined, { signal });
-      snapshot = await read();
     }
   } catch (error) {
     if (!signal.aborted) {
@@ -102,12 +110,21 @@ export function createHub({
   dataDir = process.env.AGENT_HUB_DATA_DIR || join(homedir(), ".agent-business-hub"),
   adminToken = process.env.AGENT_HUB_ADMIN_TOKEN || randomBytes(18).toString("base64url"),
   queueMessage = queueCodexMessage,
+  codexControls = createCodexControls(codexHome),
 } = {}) {
   const codex = createCodexSource(codexHome);
   const layout = createLayoutStore(join(dataDir, "layout.json"));
   const proof = hash(adminToken);
   const queueing = new Set();
   const queuePath = join(queueHome, "queue_1.sqlite");
+
+  function reader(threadId, session) {
+    const readSaved = createSavedChatReader(session.path);
+    return async () => {
+      const [saved, queue] = await Promise.all([readSaved(), readQueueStatus(queuePath, threadId)]);
+      return { ...saved, queue };
+    };
+  }
 
   function requireAdmin(request, origin) {
     if (request.method === "POST" && request.headers.origin !== origin) {
@@ -123,7 +140,7 @@ export function createHub({
     response.setHeader("Cache-Control", "no-store");
     response.setHeader("Content-Security-Policy",
       "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; " +
-      "font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
+      "font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-src 'self'; frame-ancestors 'none'");
     response.setHeader("X-Content-Type-Options", "nosniff");
     response.setHeader("Cross-Origin-Resource-Policy", "same-origin");
     response.setHeader("Referrer-Policy", "no-referrer");
@@ -139,6 +156,23 @@ export function createHub({
       const url = new URL(request.url, origin);
       const path = url.pathname;
       const asset = BUILT_ASSET.exec(path);
+      if (request.method === "GET" && path === "/diagram/frame") {
+        response.setHeader("Content-Security-Policy",
+          "default-src 'none'; script-src " + origin + "/diagram/runtime.js; style-src 'unsafe-inline'; " +
+          "img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors " + origin + "; sandbox allow-scripts");
+        response.setHeader("Permissions-Policy", "microphone=(), camera=(), geolocation=()");
+        return send(response, 200, "text/html; charset=utf-8",
+          '<!doctype html><meta charset="utf-8"><title>Diagram renderer</title><script src="/diagram/runtime.js" defer></script>');
+      }
+      if (request.method === "GET" && path === "/diagram/runtime.js") {
+        const body = await readFile(new URL("../dist/diagram/runtime.js", import.meta.url)).catch((error) => {
+          if (error.code === "ENOENT") return null;
+          throw error;
+        });
+        if (!body) return json(response, 404, { error: "The diagram renderer has not been built." });
+        response.setHeader("Cross-Origin-Resource-Policy", "cross-origin");
+        return send(response, 200, ASSET_TYPES.get("js"), body);
+      }
       if (request.method === "GET" && (path === "/" || asset)) {
         const file = asset ? path.slice(1) : "index.html";
         const contentType = asset ? ASSET_TYPES.get(asset[1].toLowerCase()) : "text/html; charset=utf-8";
@@ -166,20 +200,55 @@ export function createHub({
         return json(response, 200, { layout: await layout.change(revision, action, projects) });
       }
 
+      if (request.method === "GET" && path === "/api/chats/watch") {
+        requireAdmin(request, origin);
+        const ids = [...new Set((url.searchParams.get("ids") ?? "").toLowerCase().split(","))];
+        if (ids.some((id) => id.length !== 36 || !CHAT_ROUTE.test("/api/chats/" + id))) {
+          throw new CodexChatError("Choose valid chats to watch.", 400);
+        }
+        const readers = await Promise.all(ids.map(async (id) => {
+          const session = await codex.findSession(id);
+          return { id, read: session ? reader(id, session) : async () => ({ unavailable: true }) };
+        }));
+        if (!response.destroyed) return await watchChats(response, readers);
+        return;
+      }
+
       const chatRoute = CHAT_ROUTE.exec(path);
       if (chatRoute && (request.method === "GET" || request.method === "POST")) {
         requireAdmin(request, origin);
         const threadId = chatRoute[1].toLowerCase();
         const session = await codex.findSession(threadId);
         if (!session) throw new CodexChatError("This chat is no longer in the local session folder.", 404);
+        const action = chatRoute[2];
+
+        if (action === "controls") {
+          if (request.method === "GET") return json(response, 200, await codexControls.readControls(threadId));
+          const body = await readBody(request);
+          if (body.type === "model") return json(response, 200, await codexControls.setModel(threadId, body.model));
+          if (body.type === "interrupt") {
+            const { activity } = await createSavedChatReader(session.path)();
+            if (!activity.turnId || activity.turnId !== body.turnId) {
+              throw new CodexChatError("The active turn changed before it could be stopped.", 409);
+            }
+            return json(response, 200, await codexControls.interrupt(threadId, activity.turnId));
+          }
+          throw new CodexChatError("Choose a supported chat control.", 400);
+        }
+        if (action === "queue") {
+          if (request.method === "GET") return json(response, 200, await codexControls.listQueue(threadId, url.searchParams.get("cursor")));
+          const body = await readBody(request);
+          if (body.type === "cancel") return json(response, 200, await codexControls.cancelQueued(threadId, body.id));
+          if (body.type === "edit" && typeof body.prompt === "string" &&
+              body.prompt.length <= MAX_PROMPT_LENGTH && !body.prompt.includes("\0")) {
+            return json(response, 200, await codexControls.updateQueued(threadId, body.id, body.prompt.trim()));
+          }
+          throw new CodexChatError("Write a queued message of up to 4,000 characters.", 400);
+        }
 
         if (request.method === "GET") {
-          const readSaved = createSavedChatReader(session.path);
-          const read = async () => {
-            const [saved, queue] = await Promise.all([readSaved(), readQueueStatus(queuePath, threadId)]);
-            return { ...saved, queue };
-          };
-          if (url.searchParams.get("watch") === "1") return await watchChat(response, read);
+          const read = reader(threadId, session);
+          if (url.searchParams.get("watch") === "1") return await watchChats(response, [{ read }]);
           return json(response, 200, await read());
         }
 

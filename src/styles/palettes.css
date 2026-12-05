@@ -77,6 +77,12 @@
   --office-sidebar: #f7f8fa;
   --office-raised: #fcfcfd;
   --assistant-bubble: #f0f1f4;
+  --desk-ready: #208654;
+  --desk-done: #2376e1;
+  --desk-working: #d56b16;
+  --room-lagoon: #087d79;
+  --room-violet: #6c52b7;
+  --room-rose: #a74d73;
 }
 
 .dark {
@@ -133,4 +139,10 @@
   --office-sidebar: #0b0c0e;
   --office-raised: #101114;
   --assistant-bubble: #24262c;
+  --desk-ready: #52c786;
+  --desk-done: #68aaff;
+  --desk-working: #ff9a47;
+  --room-lagoon: #67d4ce;
+  --room-violet: #b3a0f2;
+  --room-rose: #e49fbc;
 }

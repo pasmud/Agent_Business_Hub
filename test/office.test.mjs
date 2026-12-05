@@ -75,6 +75,75 @@ test("an unavailable Codex session folder leaves an empty office", async (t) => 
   assert.deepEqual(await createCodexSource(join(root, "missing")).list(), { available: false, projects: [] });
 });
 
+test("chat controls authenticate writes and reject a stale stop request", async (t) => {
+  const root = await fixtureDirectory(t);
+  const codexHome = join(root, "codex");
+  const chat = await writeChat(codexHome, join(root, "project"));
+  await appendFile(chat.file, [
+    { type: "turn_context", payload: { model: "recorded-model" } },
+    { type: "event_msg", payload: { type: "task_started", turn_id: "current-turn" } },
+  ].map((record) => JSON.stringify(record)).join("\n") + "\n");
+  const received = [];
+  const codexControls = {
+    readControls: async () => ({ connected: true, models: [{ id: "new-model", name: "New model" }] }),
+    async setModel(...args) { received.push(args); return { model: args[1] }; },
+    async interrupt(...args) { received.push(args); return { status: "interrupted" }; },
+    async updateQueued(...args) { received.push(args); return { status: "updated" }; },
+  };
+  const { server, adminToken } = createHub({ codexHome, dataDir: join(root, "hub"), codexControls });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  t.after(() => new Promise((done) => server.close(done)));
+  const origin = "http://127.0.0.1:" + server.address().port;
+  const url = origin + "/api/chats/" + chat.id;
+  const authorization = { Authorization: "Bearer " + adminToken };
+  const post = (path, body, from = origin) => fetch(url + path, {
+    method: "POST", headers: { ...authorization, Origin: from, "Content-Type": "application/json" }, body: JSON.stringify(body),
+  });
+  assert.equal((await fetch(url + "/controls")).status, 401);
+  assert.equal((await fetch(url + "/queue")).status, 401);
+  const response = await fetch(url + "/controls", { headers: authorization });
+  assert.equal((await response.json()).models[0].id, "new-model");
+  const { activity } = await (await fetch(url, { headers: authorization })).json();
+  assert.equal(activity.model, "recorded-model");
+  assert.equal(activity.turnId, "current-turn");
+  assert.equal((await post("/controls", { type: "model", model: "new-model" }, "http://example.test")).status, 403);
+  assert.equal((await post("/controls", { type: "interrupt", turnId: "stale-turn" })).status, 409);
+  assert.deepEqual(received, []);
+  assert.equal((await post("/controls", { type: "model", model: "new-model" })).status, 200);
+  assert.equal((await post("/controls", { type: "interrupt", turnId: activity.turnId })).status, 200);
+  assert.equal((await post("/queue", { type: "edit", id: "queued-id", prompt: "   revised   " })).status, 200);
+  assert.deepEqual(received, [[chat.id, "new-model"], [chat.id, "current-turn"], [chat.id, "queued-id", "revised"]]);
+});
+
+test("a workspace feed sends only the requested chats on one authorized connection", async (t) => {
+  const root = await fixtureDirectory(t);
+  const codexHome = join(root, "codex");
+  const project = join(root, "project");
+  const [first, second] = await Promise.all([writeChat(codexHome, project), writeChat(codexHome, project), writeChat(codexHome, project)]);
+  const { server, adminToken } = createHub({ codexHome, dataDir: join(root, "hub") });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  t.after(() => new Promise((done) => server.close(done)));
+  const url = "http://127.0.0.1:" + server.address().port + "/api/chats/watch?ids=";
+  const headers = { Authorization: "Bearer " + adminToken };
+  assert.equal((await fetch(url + first.id)).status, 401);
+  assert.equal((await fetch(url + first.id + ",invalid", { headers })).status, 400);
+  const signal = AbortSignal.timeout(5000);
+  const response = await fetch(url + first.id + "," + second.id, { headers, signal });
+  const snapshots = new Map();
+  let buffer = "";
+  for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
+    const lines = (buffer + chunk).split("\n");
+    buffer = lines.pop();
+    for (const line of lines) {
+      const snapshot = JSON.parse(line);
+      snapshots.set(snapshot.id, snapshot);
+    }
+    if (snapshots.size >= 2) break;
+  }
+  assert.deepEqual([...snapshots.keys()].sort(), [first.id, second.id].sort());
+  assert.deepEqual(snapshots.get(first.id).messages, []);
+});
+
 test("local admin can move a room and persist its floor without altering chat files", async (t) => {
   const root = await fixtureDirectory(t);
   const codexHome = join(root, "codex");

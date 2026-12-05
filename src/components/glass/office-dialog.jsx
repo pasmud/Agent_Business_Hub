@@ -3,7 +3,7 @@ import { X } from "lucide-react";
 import { Button } from "./button";
 import { cn } from "@/lib/glass-cn";
 
-export function OfficeDialog({ title, subtitle, onClose, className, children, ...props }) {
+export function OfficeDialog({ title, subtitle, onClose, actions, indicator, className, children, ...props }) {
   const ref = useRef(null);
   const initial = useRef(null);
   const pressedOutside = useRef(false);
@@ -36,11 +36,14 @@ export function OfficeDialog({ title, subtitle, onClose, className, children, ..
       <header className="dialog-heading">
         <div className="min-w-0">
           {subtitle && <p className="secondary-text">{subtitle}</p>}
-          <h2 id={titleId}>{title}</h2>
+          <h2 id={titleId}>{indicator}{title}</h2>
         </div>
-        <Button autoFocus type="button" variant="ghost" size="icon-sm" aria-label="Close" onClick={() => ref.current.close()}>
-          <X />
-        </Button>
+        <div className="dialog-actions">
+          {actions}
+          <Button autoFocus type="button" variant="ghost" size="icon-sm" aria-label="Close" onClick={() => ref.current.close()}>
+            <X />
+          </Button>
+        </div>
       </header>
       {children}
     </dialog>

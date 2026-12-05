@@ -1,14 +1,13 @@
-import { execFile, spawn } from "node:child_process";
+import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { open, stat } from "node:fs/promises";
-import { isAbsolute } from "node:path";
-import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
 import MarkdownIt from "markdown-it";
 import { MAX_IMAGES } from "../public/chat-images.js";
 import { MAX_IMAGE_DATA_LENGTH, previewImage } from "./chat-images.mjs";
 import { createActivity } from "./codex-activity.mjs";
+import { CodexChatError, codexProcess, withCodex } from "./codex-rpc.mjs";
 import { STALE_AFTER_MS } from "./codex-sessions.mjs";
 
 const run = promisify(execFile);
@@ -21,7 +20,7 @@ const LEGACY_MESSAGE_TYPES = new Map([["user_message", "user"], ["agent_message"
 const IMAGE_PART_TYPES = new Set(["image", "input_image", "local_image", "localImage"]);
 const AUDIO_PART_TYPES = new Set(["audio", "input_audio", "local_audio", "localAudio"]);
 const MEDIA_MARKER = /^(?:<(?:image|audio)(?: name=.*)?>|<\/(?:image|audio)>)$/;
-const markdown = new MarkdownIt({ html: false });
+const markdown = new MarkdownIt({ html: false, linkify: true });
 markdown.validateLink = (url) => /^(?:https?:\/\/|mailto:)/i.test(url);
 markdown.renderer.rules.image = (tokens, index) => markdown.utils.escapeHtml(tokens[index].content);
 markdown.renderer.rules.link_open = (tokens, index, options, _env, renderer) => {
@@ -30,12 +29,27 @@ markdown.renderer.rules.link_open = (tokens, index, options, _env, renderer) => 
   return renderer.renderToken(tokens, index, options);
 };
 
-export class CodexChatError extends Error {
-  constructor(message, status = 503) {
-    super(message);
-    this.status = status;
+export { CodexChatError };
+
+markdown.core.ruler.after("inline", "desk-task-checkboxes", (state) => {
+  for (let index = 0; index < state.tokens.length - 2; index++) {
+    if (state.tokens[index].type !== "list_item_open") continue;
+    const paragraph = state.tokens[index + 1];
+    const inline = state.tokens[index + 2];
+    if (paragraph.type !== "paragraph_open" || inline.type !== "inline") continue;
+    const first = inline.children?.[0];
+    const task = first?.type === "text" && /^\[([ xX])\]\s+/.exec(first.content);
+    if (!task) continue;
+    state.tokens[index].attrJoin("class", "markdown-task-item");
+    first.content = first.content.slice(task[0].length);
+    const checkbox = new state.Token("desk_task_checkbox", "input", 0);
+    checkbox.meta = { checked: task[1] !== " " };
+    inline.children.unshift(checkbox);
   }
-}
+});
+markdown.renderer.rules.desk_task_checkbox = (tokens, index) =>
+  '<input class="markdown-task" type="checkbox" aria-label="Task" disabled' +
+  (tokens[index].meta.checked ? " checked" : "") + ">";
 
 function userMessageImages(content) {
   return content.filter((part) => IMAGE_PART_TYPES.has(part?.type))
@@ -96,7 +110,7 @@ async function readSavedChat(file, size) {
   const activity = createActivity();
   const messages = [];
   for (const line of lines) {
-    if (!/"(?:event_msg|response_item)"/.test(line)) continue;
+    if (!/"(?:event_msg|response_item|turn_context)"/.test(line)) continue;
     let record;
     try {
       record = JSON.parse(line);
@@ -183,76 +197,16 @@ export async function readQueueStatus(path, threadId) {
   }
 }
 
-async function queueMediaPrompt(executable, env, threadId, input) {
-  const child = spawn(executable, ["app-server", "--listen", "stdio://"], {
-    env, windowsHide: true, stdio: ["pipe", "pipe", "ignore"],
-  });
-  const replies = createInterface({ input: child.stdout, crlfDelay: Infinity });
-  const send = (value) => child.stdin.write(JSON.stringify(value) + "\n");
-  let timeout;
-
-  try {
-    await new Promise((resolve, reject) => {
-      timeout = setTimeout(() => reject(new Error("Codex queue timed out")), 30000);
-      child.once("error", reject);
-      child.stdin.on("error", reject);
-      child.once("close", () => reject(new Error("Codex queue connection closed")));
-      replies.on("error", reject);
-      replies.on("line", (line) => {
-        let response;
-        try {
-          response = JSON.parse(line);
-        } catch {
-          return;
-        }
-        if (response?.id !== 1 && response?.id !== 2) return;
-        if (response.error) {
-          if (response.id === 2 && (response.error.code === -32601 ||
-              /unknown variant .thread\/queue\/add/.test(response.error.message))) {
-            reject(new CodexChatError("Update Codex to send media attachments from a desk."));
-          } else {
-            reject(new Error("Codex rejected the queue request"));
-          }
-          return;
-        }
-        if (response.id === 1 && response.result) {
-          send({ method: "initialized" });
-          send({ id: 2, method: "thread/queue/add", params: { threadId, input, clientUserMessageId: randomUUID() } });
-        } else if (response.id === 2 && response.result?.queuedSubmission?.id) {
-          resolve();
-        }
-      });
-      send({
-        id: 1,
-        method: "initialize",
-        params: { clientInfo: { name: "agent_business_hub", version: "0.1.0" }, capabilities: { experimentalApi: true } },
-      });
-    });
-  } finally {
-    clearTimeout(timeout);
-    replies.close();
-    child.stdin.end();
-    const stop = setTimeout(() => child.kill(), 2000);
-    stop.unref();
-    child.once("close", () => clearTimeout(stop));
-  }
-}
-
 export async function queueCodexMessage({ codexHome, threadId, prompt, images = [], media = [] }) {
-  const override = process.env.AGENT_HUB_CODEX_BIN;
-  const executable = override || (process.platform === "win32" ? "codex.exe" : "codex");
-  if (override && (!isAbsolute(override) ||
-      (process.platform === "win32" && !/\.exe$/i.test(override)))) {
-    throw new CodexChatError("AGENT_HUB_CODEX_BIN must point to an absolute Codex executable path.");
-  }
-
-  const env = { ...process.env, CODEX_HOME: codexHome };
-  delete env.AGENT_HUB_ADMIN_TOKEN;
+  const { executable, env } = codexProcess(codexHome);
   try {
     if (images.length || media.length) {
       const input = [...images.map((url) => ({ type: "image", url })), ...media];
       if (prompt) input.unshift({ type: "text", text: prompt });
-      await queueMediaPrompt(executable, env, threadId, input);
+      await withCodex(codexHome, async (request) => {
+        const result = await request("thread/queue/add", { threadId, input, clientUserMessageId: randomUUID() });
+        if (!result?.queuedSubmission?.id) throw new Error("Codex did not return a queued submission.");
+      }, { timeout: 30000 });
       return;
     }
     await run(executable, ["queue", "--thread", threadId, "--message=" + prompt], {

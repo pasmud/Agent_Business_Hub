@@ -13,3 +13,15 @@ export function attachmentMediaType(name) {
   const extension = name.lastIndexOf(".");
   return extension === -1 ? undefined : MEDIA_TYPES.get(name.slice(extension + 1).toLowerCase());
 }
+
+export function splitLocalAttachments(text) {
+  const marker = "Attached files\n";
+  const separator = text.lastIndexOf("\n\n" + marker);
+  if (separator < 0 && !text.startsWith(marker)) return { text, files: [], block: "" };
+  const start = separator < 0 ? 0 : separator + 2;
+  const files = text.slice(start + marker.length).split("\n").map((line) =>
+    /^- (?:[a-z]:[\\/]|[\\/]).*[\\/]attachments[\\/]upload-[\w-]+[\\/]\d+-([^\\/\r\n]+)$/i.exec(line)?.[1]);
+  return files.every(Boolean)
+    ? { text: text.slice(0, start).trimEnd(), files, block: text.slice(start) }
+    : { text, files: [], block: "" };
+}
