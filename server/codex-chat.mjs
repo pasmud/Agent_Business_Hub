@@ -101,9 +101,11 @@ export async function queueCodexMessage({ codexHome, threadId, prompt }) {
     throw new CodexChatError("AGENT_HUB_CODEX_BIN must point to an absolute Codex executable path.");
   }
 
+  const env = { ...process.env, CODEX_HOME: codexHome };
+  delete env.AGENT_HUB_ADMIN_TOKEN;
   try {
     await run(executable, ["queue", "--thread", threadId, "--message=" + prompt], {
-      env: { ...process.env, CODEX_HOME: codexHome },
+      env,
       windowsHide: true,
       timeout: 30000,
       maxBuffer: 65536,
