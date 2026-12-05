@@ -7,7 +7,7 @@ A game-inspired browser office for your Codex chats. Projects have rooms, chats 
 Use Node.js 22.12 or newer.
 
 ```sh
-npm ci
+npm ci --ignore-scripts
 npm start
 ```
 
@@ -45,3 +45,7 @@ The hub listens on `127.0.0.1`. Layout changes write to `~/.agent-business-hub/l
 ## Development
 
 Run `npm test` to verify Codex discovery, admin access, layout persistence, and live desk chat updates. Start each change with a GitHub issue, implement it on a feature branch, and link the issue in the pull request.
+
+The React frontend builds locally with `npm run build`. **Office** and **Done** use a fixed viewport. Floor navigation, workspace content, chat history, and office settings have their own scroll areas. The appearance button in the toolbar switches between the supplied light and dark palettes.
+
+Use the Glasscn shadcn components under `src/components/glass` for UI changes. The hub serves the font, CSS, and JavaScript locally. Scheme tokens live in `src/styles/palettes.css`. The vendored web components and registry CSS are covered by `licenses/glasscn.txt`. [Reviewed Glasscn revision](https://github.com/TimMikeladze/glasscn/tree/1e9fd4320a944e75819dbf2b6837f667affb6353)

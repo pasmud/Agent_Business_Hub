@@ -1,0 +1,136 @@
+/* Token values from the provided Glasscn Theme Studio share. The office background is neutral in both modes. */
+@font-face {
+  font-family: Nunito;
+  font-style: normal;
+  font-weight: 200 1000;
+  font-display: swap;
+  src: url("@fontsource-variable/nunito/files/nunito-latin-wght-normal.woff2") format("woff2");
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-border: var(--border);
+  --color-ring: var(--ring);
+  --color-destructive: var(--destructive);
+  --font-sans: var(--glass-font-sans);
+}
+
+:root {
+  --primary: oklch(0.543 0.203 259);
+  --primary-foreground: oklch(0.99 0 0);
+  --ring: oklch(0.543 0.203 259);
+  --chart-1: oklch(0.543 0.203 259);
+  --chart-2: oklch(0.773 0.127 186.5);
+  --chart-3: oklch(0.665 0.187 286.4);
+  --chart-4: oklch(0.55 0.128 319);
+  --chart-5: oklch(0.85 0.096 199);
+  --chart-6: oklch(0.48 0.111 117);
+  --chart-7: oklch(0.74 0.08 345);
+  --chart-8: oklch(0.62 0.02 259);
+  --aurora-1: oklch(0.817 0.092 256.2);
+  --aurora-2: oklch(0.899 0.073 185.2);
+  --aurora-3: oklch(0.828 0.093 291.7);
+  --aurora-base: oklch(0.955 0.007 268.5);
+  --glass-opacity: 38%;
+  --glass-blur: 10px;
+  --glass-saturate: 150%;
+  --glass-sheen: 16%;
+  --glass-sheen-angle: 120deg;
+  --glass-border-opacity: 100%;
+  --glass-border-width: 1.5px;
+  --glass-highlight-opacity: 100%;
+  --glass-radius-surface: 1rem;
+  --glass-radius-control: 0.625rem;
+  --glass-radius-button: 0.75rem;
+  --glass-radius-badge: 0.5rem;
+  --glass-density: 0.85;
+  --glass-font-sans: Nunito, ui-rounded, ui-sans-serif, system-ui, sans-serif;
+  --glass-font-heading: Nunito, ui-rounded, ui-sans-serif, system-ui, sans-serif;
+  --glass-font-display: Nunito, ui-rounded, ui-sans-serif, system-ui, sans-serif;
+  --glass-body-weight: 500;
+  --glass-heading-weight: 800;
+  --glass-heading-tracking: -0.01em;
+  --glass-display-weight: 900;
+  --background: #fff;
+  --foreground: #161616;
+  --card: #fff;
+  --card-foreground: #161616;
+  --popover: #fff;
+  --popover-foreground: #161616;
+  --muted-foreground: #555b66;
+  --border: #e2e4e9;
+  --destructive: #b42335;
+  --glass-tint: #fff;
+  --glass-fill-tint: #182434;
+  --glass-label: #161616;
+  --glass-label-secondary: #505660;
+  --glass-label-tertiary: #646b78;
+  --glass-border-color: #e1e5eb;
+  --office-sidebar: #f7f8fa;
+  --office-raised: #fcfcfd;
+  --assistant-bubble: #f0f1f4;
+}
+
+.dark {
+  --primary: oklch(0.705 0.158 252.4);
+  --primary-foreground: oklch(0.18 0.02 259);
+  --ring: oklch(0.705 0.158 252.4);
+  --chart-1: oklch(0.705 0.158 252.4);
+  --chart-2: oklch(0.773 0.127 186.5);
+  --chart-3: oklch(0.665 0.187 286.4);
+  --chart-4: oklch(0.66 0.128 319);
+  --chart-5: oklch(0.86 0.096 199);
+  --chart-6: oklch(0.62 0.112 117);
+  --chart-7: oklch(0.9 0.065 345);
+  --chart-8: oklch(0.6 0.02 259);
+  --aurora-1: oklch(0.389 0.133 260.3);
+  --aurora-2: oklch(0.442 0.071 205.5);
+  --aurora-3: oklch(0.36 0.154 280);
+  --aurora-base: oklch(0.116 0.006 285.4);
+  --glass-opacity: 34%;
+  --glass-blur: 10px;
+  --glass-saturate: 150%;
+  --glass-sheen: 6%;
+  --glass-sheen-angle: 120deg;
+  --glass-border-opacity: 28%;
+  --glass-border-width: 1.5px;
+  --glass-highlight-opacity: 30%;
+  --glass-radius-surface: 1rem;
+  --glass-radius-control: 0.625rem;
+  --glass-radius-button: 0.75rem;
+  --glass-radius-badge: 0.5rem;
+  --glass-density: 0.85;
+  --glass-font-sans: Nunito, ui-rounded, ui-sans-serif, system-ui, sans-serif;
+  --glass-font-heading: Nunito, ui-rounded, ui-sans-serif, system-ui, sans-serif;
+  --glass-font-display: Nunito, ui-rounded, ui-sans-serif, system-ui, sans-serif;
+  --glass-body-weight: 500;
+  --glass-heading-weight: 800;
+  --glass-heading-tracking: -0.01em;
+  --glass-display-weight: 900;
+  --background: #000;
+  --foreground: #f5f5f7;
+  --card: #101114;
+  --card-foreground: #f5f5f7;
+  --popover: #17181b;
+  --popover-foreground: #f5f5f7;
+  --muted-foreground: #adb1bc;
+  --border: #282b31;
+  --destructive: #f8798b;
+  --glass-tint: #171a20;
+  --glass-fill-tint: #c7d4ee;
+  --glass-label: #f5f5f7;
+  --glass-label-secondary: #bdc1ca;
+  --glass-label-tertiary: #9ca3b0;
+  --glass-border-color: #555b67;
+  --office-sidebar: #0b0c0e;
+  --office-raised: #101114;
+  --assistant-bubble: #24262c;
+}
