@@ -91,15 +91,30 @@ function readFile(file) {
   });
 }
 
+function splitUserMessage(text) {
+  const marker = "Attached files\n";
+  const separator = text.lastIndexOf("\n\n" + marker);
+  if (separator < 0 && !text.startsWith(marker)) return { text, files: [] };
+  const start = separator < 0 ? 0 : separator + 2;
+  // The hub adds these paths when it queues local documents for Codex.
+  const files = text.slice(start + marker.length).split("\n").map((line) =>
+    /^- (?:[a-z]:[\\/]|[\\/]).*[\\/]attachments[\\/]upload-[\w-]+[\\/]\d+-([^\\/\r\n]+)$/i.exec(line)?.[1]);
+  return files.every(Boolean) ? { text: text.slice(0, start).trimEnd(), files } : { text, files: [] };
+}
+
 function DeskMessage({ message, grouped }) {
   const speaker = message.role === "user" ? "You" : "Codex";
   const time = Number.isFinite(message.sentAt) ? new Date(message.sentAt) : undefined;
+  const { text, files } = message.role === "user" ? splitUserMessage(message.text) : { text: message.text, files: [] };
   return (
     <ChatMessage from={message.role} name={speaker} grouped={grouped}>
       <ChatBubble className="message-bubble">
-        {message.text && (message.html && message.role === "assistant"
+        {text && (message.html && message.role === "assistant"
           ? <div className="chat-markdown" dangerouslySetInnerHTML={{ __html: message.html }} />
-          : <p className="preserve-lines">{message.text}</p>)}
+          : <p className="preserve-lines">{text}</p>)}
+        {files.length > 0 && <div className="saved-documents">
+          {files.map((name, index) => <span key={index} className="attachment-pill"><File /> {name}</span>)}
+        </div>}
         {message.images?.length > 0 && (
           <div className="saved-images">
             {message.images.map((image, index) => image

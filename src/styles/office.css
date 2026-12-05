@@ -199,8 +199,10 @@ h1, h2 { font-family: var(--glass-font-heading); font-weight: var(--glass-headin
 .chat-markdown :is(td,th) { border: 1px solid var(--border); padding: .28rem .45rem; }
 .saved-images { display: flex; flex-wrap: wrap; align-items: start; gap: .35rem; padding: .25rem 0 0; }
 .saved-images img { max-width: min(100%, 15rem); max-height: 12rem; border-radius: .45rem; object-fit: contain; }
+.saved-documents { display: flex; flex-wrap: wrap; gap: .25rem; margin: .22rem 0 0; overflow-wrap: anywhere; }
 .attachment-pill { display: inline-flex; align-items: center; border-radius: .35rem; gap: .3rem; padding: .15rem .2rem; font-size: .76rem; }
-.attachment-pill svg { width: .8rem; height: .8rem; }
+.saved-documents .attachment-pill { padding: .18rem .32rem; background: color-mix(in oklch, currentColor 10%, transparent); }
+.attachment-pill svg { width: .8rem; height: .8rem; flex: 0 0 auto; }
 .history-empty { margin: auto; padding: 1rem 0; color: var(--muted-foreground); font-size: .8rem; }
 .typing-line { display: flex; align-items: center; gap: .48rem; color: var(--muted-foreground); font-size: .75rem; }
 .desk-composer { flex: 0 0 auto; padding: .6rem .8rem .72rem; border-top: 1px solid var(--border); }
