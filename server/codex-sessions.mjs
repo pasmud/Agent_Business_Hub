@@ -4,7 +4,7 @@ import { join, posix, win32 } from "node:path";
 
 const HEADER_BYTES = 1024 * 1024;
 const TAIL_BYTES = 256 * 1024;
-const STALE_AFTER_MS = 30 * 60 * 1000;
+export const STALE_AFTER_MS = 30 * 60 * 1000;
 const SESSION_ID = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
 const SESSION_FILE = /^rollout-.*\.jsonl$/;
 

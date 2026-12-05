@@ -4,9 +4,10 @@ A game-inspired browser office for your Codex chats. Projects have rooms, chats 
 
 ## Run locally
 
-Use Node.js 22 or newer. From this repository run:
+Use Node.js 22.12 or newer.
 
 ```sh
+npm ci
 npm start
 ```
 
@@ -16,7 +17,9 @@ Use the floor navigator or search to find a chat. Click its desk, or focus it an
 
 ### Chat from a desk
 
-Open a desk and unlock office management to read recent text messages and send a follow-up. The hub uses the Codex CLI’s `queue` command to submit the prompt to that chat ID. When Codex saves new messages, they appear in the desk panel. Open the original chat in Codex if it needs to resume before picking up the prompt.
+Open a desk and unlock office management to send a follow-up and see saved Codex messages. Assistant replies appear automatically with Markdown formatting. The activity panel shows when a turn starts, tools run, or a reply is saved. Expand **Recent activity** to see the last recorded events.
+
+The hub uses the Codex CLI’s `queue` command to submit prompts to the same chat ID. The **Waiting for Codex** status shows how many prompts are waiting to be picked up. Open the original chat in Codex if it needs to resume.
 
 Use a Codex CLI that supports `codex queue`. On Windows, set `AGENT_HUB_CODEX_BIN` to a compatible `codex.exe` if the hub can’t find it on your path.
 
@@ -29,6 +32,7 @@ The hub listens on `127.0.0.1`. Layout changes write to `~/.agent-business-hub/l
 | Environment variable | Purpose |
 | --- | --- |
 | `CODEX_HOME` | Pick a different Codex data directory. |
+| `CODEX_SQLITE_HOME` | Read the queue from Codex’s separate SQLite directory, if configured. |
 | `AGENT_HUB_PORT` | Set the local port. The default is `4317`. |
 | `AGENT_HUB_DATA_DIR` | Choose a separate office layout directory. |
 | `AGENT_HUB_ADMIN_TOKEN` | Provide your own admin code for the current process. |
@@ -36,4 +40,4 @@ The hub listens on `127.0.0.1`. Layout changes write to `~/.agent-business-hub/l
 
 ## Development
 
-Run `npm test` to verify Codex discovery, admin access, and layout persistence. Start each change with a GitHub issue, implement it on a feature branch, and link the issue in the pull request.
+Run `npm test` to verify Codex discovery, admin access, layout persistence, and live desk chat updates. Start each change with a GitHub issue, implement it on a feature branch, and link the issue in the pull request.

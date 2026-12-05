@@ -70,6 +70,21 @@
         <div id="desk-detail"></div>
       </details>
       <p id="desk-feed-status" class="chat-status" role="status"></p>
+      <section id="desk-activity" class="chat-activity" aria-label="Codex activity" hidden>
+        <div class="chat-activity-header">
+          <p class="chat-work-status" id="desk-work-status" role="status" hidden>
+            <span class="chat-work-dot" aria-hidden="true"></span>
+            <span id="desk-work-label"></span>
+            <span id="desk-queue-count" class="chat-queue-count" hidden></span>
+          </p>
+          <p id="desk-connection" class="chat-connection" role="status"></p>
+        </div>
+        <p id="desk-work-detail" class="chat-status"></p>
+        <details id="desk-events" hidden>
+          <summary>Recent activity</summary>
+          <ol id="desk-event-list" class="chat-events"></ol>
+        </details>
+      </section>
       <div id="desk-messages" class="chat-messages" role="log" aria-label="Recent messages" tabindex="0" hidden></div>
       <button id="desk-unlock" class="action-button" type="button" hidden>Unlock desk chat</button>
       <form id="desk-prompt-form" class="chat-composer" hidden>

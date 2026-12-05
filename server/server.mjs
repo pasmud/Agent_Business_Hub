@@ -1,11 +1,13 @@
 import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { once } from "node:events";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { createCodexSource } from "./codex-sessions.mjs";
-import { CodexChatError, queueCodexMessage, readRecentMessages } from "./codex-chat.mjs";
+import { CodexChatError, createSavedChatReader, queueCodexMessage, readQueueStatus } from "./codex-chat.mjs";
 import { createLayoutStore, LayoutError } from "./layout.mjs";
 
 const STATIC_FILES = new Map([
@@ -17,6 +19,8 @@ const MAX_BODY_BYTES = 32768;
 const MAX_PROMPT_LENGTH = 4000;
 const LOCAL_ADDRESS = "127.0.0.1";
 const CHAT_ROUTE = /^\/api\/chats\/([a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12})$/i;
+const FEED_INTERVAL_MS = 650;
+const FEED_HEARTBEAT_MS = 10000;
 
 function hash(value) {
   return createHash("sha256").update(value).digest();
@@ -53,8 +57,42 @@ async function readBody(request) {
   }
 }
 
+async function watchChat(response, read) {
+  let snapshot = await read();
+  if (response.destroyed) return;
+
+  const connection = new AbortController();
+  const { signal } = connection;
+  response.once("close", () => connection.abort());
+  response.writeHead(200, { "Content-Type": "application/x-ndjson; charset=utf-8" });
+  let lastMessages;
+  let lastStatus;
+  let lastWrite = 0;
+  try {
+    while (!signal.aborted) {
+      const status = JSON.stringify([snapshot.activity, snapshot.queue]);
+      const updated = snapshot.messages !== lastMessages || status !== lastStatus;
+      if (updated || Date.now() - lastWrite >= FEED_HEARTBEAT_MS) {
+        lastMessages = snapshot.messages;
+        lastStatus = status;
+        lastWrite = Date.now();
+        const line = updated ? JSON.stringify(snapshot) : "{}";
+        if (!response.write(line + "\n")) await once(response, "drain", { signal });
+      }
+      await delay(FEED_INTERVAL_MS, undefined, { signal });
+      snapshot = await read();
+    }
+  } catch (error) {
+    if (!signal.aborted) {
+      console.error("Desk activity feed ended", error.code ?? error.name);
+      response.end();
+    }
+  }
+}
+
 export function createHub({
   codexHome = process.env.CODEX_HOME || join(homedir(), ".codex"),
+  queueHome = process.env.CODEX_SQLITE_HOME || codexHome,
   dataDir = process.env.AGENT_HUB_DATA_DIR || join(homedir(), ".agent-business-hub"),
   adminToken = process.env.AGENT_HUB_ADMIN_TOKEN || randomBytes(18).toString("base64url"),
   queueMessage = queueCodexMessage,
@@ -63,6 +101,7 @@ export function createHub({
   const layout = createLayoutStore(join(dataDir, "layout.json"));
   const proof = hash(adminToken);
   const queueing = new Set();
+  const queuePath = join(queueHome, "queue_1.sqlite");
 
   function requireAdmin(request, origin) {
     if (request.method === "POST" && request.headers.origin !== origin) {
@@ -91,7 +130,8 @@ export function createHub({
 
     try {
       const origin = "http://" + host;
-      const path = new URL(request.url, origin).pathname;
+      const url = new URL(request.url, origin);
+      const path = url.pathname;
       if (request.method === "GET" && STATIC_FILES.has(path)) {
         const [file, contentType] = STATIC_FILES.get(path);
         return send(response, 200, contentType, await readFile(new URL("../public/" + file, import.meta.url)));
@@ -119,7 +159,13 @@ export function createHub({
         if (!session) throw new CodexChatError("This chat is no longer in the local session folder.", 404);
 
         if (request.method === "GET") {
-          return json(response, 200, { messages: await readRecentMessages(session.path) });
+          const readSaved = createSavedChatReader(session.path);
+          const read = async () => {
+            const [saved, queue] = await Promise.all([readSaved(), readQueueStatus(queuePath, threadId)]);
+            return { ...saved, queue };
+          };
+          if (url.searchParams.get("watch") === "1") return await watchChat(response, read);
+          return json(response, 200, await read());
         }
 
         const body = await readBody(request);
