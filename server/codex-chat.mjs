@@ -19,7 +19,8 @@ const CONTEXT_PREFIX = /^(?:<environment_context(?:>|[\s/])|<permissions instruc
 const LIVE_MESSAGE_TYPES = new Map([["UserMessage", "user"], ["AgentMessage", "assistant"]]);
 const LEGACY_MESSAGE_TYPES = new Map([["user_message", "user"], ["agent_message", "assistant"]]);
 const IMAGE_PART_TYPES = new Set(["image", "input_image", "local_image", "localImage"]);
-const IMAGE_MARKER = /^(?:<image(?: name=.*)?>|<\/image>)$/;
+const AUDIO_PART_TYPES = new Set(["audio", "input_audio", "local_audio", "localAudio"]);
+const MEDIA_MARKER = /^(?:<(?:image|audio)(?: name=.*)?>|<\/(?:image|audio)>)$/;
 const markdown = new MarkdownIt({ html: false });
 markdown.validateLink = (url) => /^(?:https?:\/\/|mailto:)/i.test(url);
 markdown.renderer.rules.image = (tokens, index) => markdown.utils.escapeHtml(tokens[index].content);
@@ -41,6 +42,10 @@ function userMessageImages(content) {
     .slice(0, MAX_IMAGES).map((part) => previewImage(part.url ?? part.image_url));
 }
 
+function userMessageAudio(content) {
+  return content.filter((part) => AUDIO_PART_TYPES.has(part?.type)).length;
+}
+
 function visibleMessage(record) {
   const item = record?.payload;
   if (record?.type === "event_msg" && item?.type === "item_completed") {
@@ -53,6 +58,7 @@ function visibleMessage(record) {
       text: content.filter((part) => /^(?:text|Text)$/.test(part?.type) && typeof part.text === "string")
         .map((part) => part.text).join("\n"),
       images: role === "user" ? userMessageImages(content) : [],
+      audioCount: role === "user" ? userMessageAudio(content) : 0,
       source: "item",
       phase: message.phase,
     };
@@ -63,14 +69,15 @@ function visibleMessage(record) {
     const contentType = item.role === "user" ? "input_text" : "output_text";
     const content = Array.isArray(item.content) ? item.content : [];
     const images = item.role === "user" ? userMessageImages(content) : [];
+    const audioCount = item.role === "user" ? userMessageAudio(content) : 0;
     const text = content.filter((part) => part?.type === contentType && typeof part.text === "string" &&
       (item.role !== "user" || !CONTEXT_PREFIX.test(part.text.trimStart())) &&
-      (!images.length || !IMAGE_MARKER.test(part.text.trim()))).map((part) => part.text).join("\n");
-    return { role: item.role, text, images, source: "response", phase: item.phase };
+      ((!images.length && !audioCount) || !MEDIA_MARKER.test(part.text.trim()))).map((part) => part.text).join("\n");
+    return { role: item.role, text, images, audioCount, source: "response", phase: item.phase };
   }
 
   const role = record?.type === "event_msg" && LEGACY_MESSAGE_TYPES.get(item?.type);
-  if (role && typeof item.message === "string") return { role, text: item.message, images: [], source: "event" };
+  if (role && typeof item.message === "string") return { role, text: item.message, images: [], audioCount: 0, source: "event" };
   return null;
 }
 
@@ -99,9 +106,9 @@ async function readSavedChat(file, size) {
     const message = visibleMessage(record);
     activity.observe(record, message);
     if (!message) continue;
-    const { role, images, source } = message;
+    const { role, images, audioCount, source } = message;
     const text = message.text.trim();
-    if (!text && !images.length) continue;
+    if (!text && !images.length && !audioCount) continue;
     const recordedAt = Date.parse(record.timestamp);
     const time = Number.isFinite(recordedAt) ? recordedAt : record.payload?.completed_at_ms;
     const sentAt = Number.isSafeInteger(time) && Math.abs(time) <= 8640000000000000 ? time : undefined;
@@ -112,17 +119,19 @@ async function readSavedChat(file, size) {
         sameAttachments(previous.images, images)) {
       previous.sources.add(source);
       previous.sentAt ??= sentAt;
+      previous.audioCount = Math.max(previous.audioCount, audioCount);
       if (images.length) previous.images = images.map((image, index) => image ?? previous.images[index] ?? null);
     } else {
-      messages.push({ role, text, sentAt, images, sources: new Set([source]) });
+      messages.push({ role, text, sentAt, images, audioCount, sources: new Set([source]) });
       if (messages.length > RECENT_MESSAGES) messages.shift();
     }
   }
 
   let previewBudget = MAX_IMAGE_DATA_LENGTH;
-  const transcript = messages.reverse().map(({ role, text, sentAt, images }) => {
+  const transcript = messages.reverse().map(({ role, text, sentAt, images, audioCount }) => {
     const message = { role, text, sentAt };
     if (role === "assistant") message.html = markdown.render(text);
+    if (audioCount) message.audioCount = audioCount;
     if (images.length) message.images = images.map((image) => {
       if (!image || image.length > previewBudget) return null;
       previewBudget -= image.length;
@@ -174,7 +183,7 @@ export async function readQueueStatus(path, threadId) {
   }
 }
 
-async function queueImagePrompt(executable, env, threadId, prompt, images) {
+async function queueMediaPrompt(executable, env, threadId, input) {
   const child = spawn(executable, ["app-server", "--listen", "stdio://"], {
     env, windowsHide: true, stdio: ["pipe", "pipe", "ignore"],
   });
@@ -200,7 +209,7 @@ async function queueImagePrompt(executable, env, threadId, prompt, images) {
         if (response.error) {
           if (response.id === 2 && (response.error.code === -32601 ||
               /unknown variant .thread\/queue\/add/.test(response.error.message))) {
-            reject(new CodexChatError("Update Codex to attach images from a desk."));
+            reject(new CodexChatError("Update Codex to send media attachments from a desk."));
           } else {
             reject(new Error("Codex rejected the queue request"));
           }
@@ -208,8 +217,6 @@ async function queueImagePrompt(executable, env, threadId, prompt, images) {
         }
         if (response.id === 1 && response.result) {
           send({ method: "initialized" });
-          const input = images.map((url) => ({ type: "image", url }));
-          if (prompt) input.unshift({ type: "text", text: prompt });
           send({ id: 2, method: "thread/queue/add", params: { threadId, input, clientUserMessageId: randomUUID() } });
         } else if (response.id === 2 && response.result?.queuedSubmission?.id) {
           resolve();
@@ -231,7 +238,7 @@ async function queueImagePrompt(executable, env, threadId, prompt, images) {
   }
 }
 
-export async function queueCodexMessage({ codexHome, threadId, prompt, images = [] }) {
+export async function queueCodexMessage({ codexHome, threadId, prompt, images = [], media = [] }) {
   const override = process.env.AGENT_HUB_CODEX_BIN;
   const executable = override || (process.platform === "win32" ? "codex.exe" : "codex");
   if (override && (!isAbsolute(override) ||
@@ -242,8 +249,10 @@ export async function queueCodexMessage({ codexHome, threadId, prompt, images = 
   const env = { ...process.env, CODEX_HOME: codexHome };
   delete env.AGENT_HUB_ADMIN_TOKEN;
   try {
-    if (images.length) {
-      await queueImagePrompt(executable, env, threadId, prompt, images);
+    if (images.length || media.length) {
+      const input = [...images.map((url) => ({ type: "image", url })), ...media];
+      if (prompt) input.unshift({ type: "text", text: prompt });
+      await queueMediaPrompt(executable, env, threadId, input);
       return;
     }
     await run(executable, ["queue", "--thread", threadId, "--message=" + prompt], {

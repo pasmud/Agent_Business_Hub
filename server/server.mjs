@@ -8,8 +8,10 @@ import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 import { createCodexSource } from "./codex-sessions.mjs";
 import { CodexChatError, createSavedChatReader, queueCodexMessage, readQueueStatus } from "./codex-chat.mjs";
-import { MAX_IMAGE_DATA_LENGTH, validImageUpload } from "./chat-images.mjs";
+import { MAX_FILE_UPLOAD_LENGTH, prepareFilePrompt, readFileUploads } from "./chat-attachments.mjs";
+import { validImageUpload } from "./chat-images.mjs";
 import { createLayoutStore, LayoutError } from "./layout.mjs";
+import { FILE_LIMIT_TEXT } from "../public/chat-attachments.js";
 import { IMAGE_LIMIT_TEXT } from "../public/chat-images.js";
 
 const STATIC_FILES = new Map([
@@ -17,9 +19,11 @@ const STATIC_FILES = new Map([
   ["/office.css", ["office.css", "text/css; charset=utf-8"]],
   ["/office.js", ["office.js", "text/javascript; charset=utf-8"]],
   ["/chat-images.js", ["chat-images.js", "text/javascript; charset=utf-8"]],
+  ["/chat-attachments.js", ["chat-attachments.js", "text/javascript; charset=utf-8"]],
+  ["/office-completions.js", ["office-completions.js", "text/javascript; charset=utf-8"]],
 ]);
 const MAX_BODY_BYTES = 32768;
-const MAX_CHAT_BODY_BYTES = MAX_BODY_BYTES + MAX_IMAGE_DATA_LENGTH;
+const MAX_CHAT_BODY_BYTES = MAX_BODY_BYTES + MAX_FILE_UPLOAD_LENGTH;
 const MAX_PROMPT_LENGTH = 4000;
 const LOCAL_ADDRESS = "127.0.0.1";
 const CHAT_ROUTE = /^\/api\/chats\/([a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12})$/i;
@@ -176,7 +180,9 @@ export function createHub({
         const prompt = typeof body.prompt === "string" ? body.prompt.trim() : "";
         const images = body.images === undefined ? [] : body.images;
         if (!validImageUpload(images)) throw new CodexChatError(IMAGE_LIMIT_TEXT, 400);
-        if (!prompt && !images.length) throw new CodexChatError("Write a message or attach an image.", 400);
+        const files = readFileUploads(body.files === undefined ? [] : body.files, images);
+        if (!files) throw new CodexChatError("Check the attachment types and sizes. " + FILE_LIMIT_TEXT, 400);
+        if (!prompt && !images.length && !files.length) throw new CodexChatError("Write a message or attach a file.", 400);
         if (prompt.length > MAX_PROMPT_LENGTH || prompt.includes("\0")) {
           throw new CodexChatError("Write a message between 1 and 4,000 characters.", 400);
         }
@@ -186,6 +192,11 @@ export function createHub({
         try {
           const submission = { codexHome, threadId, prompt };
           if (images.length) submission.images = images;
+          if (files.length) {
+            const prepared = await prepareFilePrompt(dataDir, prompt, files);
+            submission.prompt = prepared.prompt;
+            if (prepared.media.length) submission.media = prepared.media;
+          }
           await queueMessage(submission);
         } finally {
           queueing.delete(threadId);

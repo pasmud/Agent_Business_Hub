@@ -1,4 +1,6 @@
-import { IMAGE_LIMIT_TEXT, IMAGE_TYPES, MAX_IMAGES, MAX_IMAGE_BYTES } from "./chat-images.js";
+import { attachmentMediaType, FILE_LIMIT_TEXT, MAX_FILES, MAX_FILE_BYTES } from "./chat-attachments.js";
+import { MAX_IMAGE_BYTES } from "./chat-images.js";
+import { createCompletionPanel } from "./office-completions.js";
 
 const elements = {
   search: document.querySelector("#search"),
@@ -26,12 +28,15 @@ const elements = {
   deskEvents: document.querySelector("#desk-events"),
   deskEventList: document.querySelector("#desk-event-list"),
   deskMessages: document.querySelector("#desk-messages"),
+  deskTranscript: document.querySelector("#desk-transcript"),
+  deskWorkingBubble: document.querySelector("#desk-working-bubble"),
+  deskWorkingText: document.querySelector("#desk-working-text"),
   deskUnlock: document.querySelector("#desk-unlock"),
   deskForm: document.querySelector("#desk-prompt-form"),
   deskPrompt: document.querySelector("#desk-prompt"),
   deskPromptLabel: document.querySelector("#desk-prompt-label"),
-  deskImageInput: document.querySelector("#desk-image-input"),
-  deskImagePreviews: document.querySelector("#desk-image-previews"),
+  deskFileInput: document.querySelector("#desk-file-input"),
+  deskFilePreviews: document.querySelector("#desk-file-previews"),
   deskAttach: document.querySelector("#desk-attach"),
   deskSend: document.querySelector("#desk-send"),
   deskSendStatus: document.querySelector("#desk-send-status"),
@@ -44,6 +49,7 @@ const statusLabels = { working: "Working", idle: "Idle", unknown: "State unknown
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
 const messageTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "medium" });
 const activityTime = new Intl.DateTimeFormat(undefined, { timeStyle: "medium" });
+const completions = createCompletionPanel({ openDesk, formatTime: (at) => dateFormat.format(at) });
 const activityLabels = {
   ready: "Ready for a message",
   queued: "Waiting for Codex",
@@ -66,6 +72,7 @@ const activityLabels = {
   unknown: "State unknown",
 };
 const ACTIVE_STATES = new Set(["thinking", "command", "edit", "tool", "input"]);
+const WORKING_STATES = new Set(["thinking", "command", "edit", "tool"]);
 const DESK_LIMIT = 6;
 const expandedRooms = new Set();
 let office;
@@ -76,8 +83,8 @@ let managedProject;
 let openedDesk;
 let deskGeneration = 0;
 let deskFeed;
-let attachedImages = [];
-let readingImages = false;
+let attachedFiles = [];
+let readingFiles = false;
 let displayedMessages;
 let displayedEvents = "";
 let unlockFromDesk = false;
@@ -176,6 +183,7 @@ function drawOffice() {
 
   elements.manage.disabled = false;
   const rooms = roomList();
+  completions.update(rooms);
   const floor = office.layout.floors.find((item) => item.id === selectedFloor) ?? office.layout.floors[0];
   selectedFloor = floor.id;
   elements.floorNav.innerHTML = office.layout.floors.map((item) => {
@@ -269,8 +277,8 @@ function openDesk(id) {
   resetDeskFeed();
   elements.deskSession.open = false;
   elements.deskForm.reset();
-  resetDeskImages();
-  elements.deskMessages.replaceChildren();
+  resetDeskFiles();
+  elements.deskTranscript.replaceChildren();
   deskStatus(elements.deskFeedStatus, adminCode ? "Loading recent messages…" : "");
   deskStatus(elements.deskSendStatus, "");
   drawDeskDetails();
@@ -289,10 +297,10 @@ function drawDeskControls() {
   elements.deskActivity.hidden = !adminCode;
   elements.deskForm.hidden = !adminCode;
   elements.deskMessages.hidden = !adminCode;
-  const busy = readingImages || queuedRequests.has(openedDesk);
+  const busy = readingFiles || queuedRequests.has(openedDesk);
   elements.deskSend.disabled = busy;
   elements.deskAttach.disabled = busy;
-  for (const remove of elements.deskImagePreviews.querySelectorAll("button")) remove.disabled = busy;
+  for (const remove of elements.deskFilePreviews.querySelectorAll("button")) remove.disabled = busy;
   if (!adminCode) deskStatus(elements.deskFeedStatus, "Unlock office management to read and send chat messages.");
 }
 
@@ -302,23 +310,30 @@ function chatUrl(threadId) {
 
 function sameMessage(message, next) {
   return message.role === next?.role && message.text === next.text && message.sentAt === next.sentAt &&
+    message.audioCount === next.audioCount &&
     (message.images?.length ?? 0) === (next.images?.length ?? 0) &&
     (!message.images || message.images.every((image, index) => image === next.images[index]));
 }
 
+function nearTranscriptEnd() {
+  const pane = elements.deskMessages;
+  return pane.scrollHeight - pane.clientHeight - pane.scrollTop < 30;
+}
+
 function drawTranscript(messages) {
   const pane = elements.deskMessages;
+  const transcript = elements.deskTranscript;
   const previous = displayedMessages;
   const sameStart = previous?.every((message, index) => sameMessage(message, messages[index]));
   if (sameStart && previous.length === messages.length) return;
-  const atEnd = !previous || pane.scrollHeight - pane.clientHeight - pane.scrollTop < 30;
+  const atEnd = !previous || nearTranscriptEnd();
   displayedMessages = messages;
-  if (!sameStart || !previous.length) pane.replaceChildren();
+  if (!sameStart || !previous.length) transcript.replaceChildren();
   if (!messages.length) {
     const empty = document.createElement("p");
     empty.className = "chat-status";
     empty.textContent = "This chat has no recent saved text messages.";
-    pane.append(empty);
+    transcript.append(empty);
     return;
   }
   for (const message of messages.slice(sameStart ? previous.length : 0)) {
@@ -347,10 +362,10 @@ function drawTranscript(messages) {
     }
     bubble.append(byline);
     if (message.text) bubble.append(content);
-    if (message.images?.length) {
+    if (message.images?.length || message.audioCount) {
       const images = document.createElement("div");
       images.className = "chat-sent-images";
-      message.images.forEach((url, index) => {
+      (message.images ?? []).forEach((url, index) => {
         if (url) {
           const preview = document.createElement("img");
           preview.src = url;
@@ -363,16 +378,32 @@ function drawTranscript(messages) {
           images.append(label);
         }
       });
+      if (message.audioCount) {
+        const audio = document.createElement("span");
+        audio.textContent = count(message.audioCount, "audio attachment");
+        images.append(audio);
+      }
       bubble.append(images);
     }
-    pane.append(bubble);
+    transcript.append(bubble);
   }
   if (atEnd) pane.scrollTop = pane.scrollHeight;
+}
+
+function drawWorkingBubble(state) {
+  const show = WORKING_STATES.has(state);
+  const atEnd = nearTranscriptEnd();
+  elements.deskWorkingBubble.hidden = !show;
+  if (show) {
+    deskStatus(elements.deskWorkingText, activityLabels[state]);
+    if (atEnd) elements.deskMessages.scrollTop = elements.deskMessages.scrollHeight;
+  }
 }
 
 function drawActivity(activity, queue) {
   const waiting = queue?.pending > 0 && !ACTIVE_STATES.has(activity.state);
   const state = waiting ? "queued" : activity.state;
+  drawWorkingBubble(state);
   elements.deskWorkStatus.hidden = false;
   elements.deskWorkStatus.dataset.state = state;
   deskStatus(elements.deskWorkLabel, activityLabels[state]);
@@ -408,6 +439,7 @@ function drawActivity(activity, queue) {
 }
 
 function deskConnection(state) {
+  if (state !== "live") elements.deskWorkingBubble.hidden = true;
   elements.deskConnection.dataset.state = state;
   deskStatus(elements.deskConnection, {
     connecting: "Connecting…", live: "Live", reconnecting: "Reconnecting…", offline: "Unavailable",
@@ -420,6 +452,7 @@ function resetDeskFeed() {
   displayedMessages = undefined;
   displayedEvents = "";
   elements.deskWorkStatus.hidden = true;
+  elements.deskWorkingBubble.hidden = true;
   elements.deskEvents.hidden = true;
   elements.deskEvents.open = false;
   elements.deskEventList.replaceChildren();
@@ -429,7 +462,7 @@ function resetDeskFeed() {
 function expireOfficeAccess() {
   adminCode = "";
   resetDeskFeed();
-  elements.deskMessages.replaceChildren();
+  elements.deskTranscript.replaceChildren();
   drawOffice();
   drawDeskControls();
 }
@@ -476,24 +509,32 @@ async function watchDeskChat() {
   }
 }
 
-function drawDeskImages() {
-  elements.deskImagePreviews.hidden = !attachedImages.length;
-  elements.deskImagePreviews.replaceChildren(...attachedImages.map((attached) => {
+function drawDeskFiles() {
+  elements.deskFilePreviews.hidden = !attachedFiles.length;
+  elements.deskFilePreviews.replaceChildren(...attachedFiles.map((attached) => {
     const item = document.createElement("li");
-    const preview = document.createElement("img");
+    const preview = document.createElement(attached.image ? "img" : "span");
     const filename = document.createElement("span");
-    const remove = document.createElement("button");
-    preview.src = attached.url;
-    preview.alt = "";
-    filename.textContent = attached.file.name || "Pasted image";
+    if (attached.image) {
+      preview.src = attached.url;
+      preview.alt = "";
+    } else {
+      preview.className = "chat-file-type";
+      const extension = attached.file.name.lastIndexOf(".");
+      preview.textContent = extension === -1 ? "File" : attached.file.name.slice(extension + 1, extension + 7).toUpperCase();
+      preview.setAttribute("aria-hidden", "true");
+    }
+    filename.className = "chat-file-name";
+    filename.textContent = attached.file.name;
     filename.title = filename.textContent;
+    const remove = document.createElement("button");
     remove.type = "button";
-    remove.className = "chat-remove-image";
+    remove.className = "chat-remove-file";
     remove.textContent = "×";
     remove.setAttribute("aria-label", "Remove " + filename.textContent);
     remove.addEventListener("click", () => {
-      attachedImages = attachedImages.filter((image) => image !== attached);
-      drawDeskImages();
+      attachedFiles = attachedFiles.filter((file) => file !== attached);
+      drawDeskFiles();
       drawDeskControls();
       elements.deskAttach.focus();
     });
@@ -502,57 +543,63 @@ function drawDeskImages() {
   }));
 }
 
-function resetDeskImages() {
-  attachedImages = [];
-  readingImages = false;
+function resetDeskFiles() {
+  attachedFiles = [];
+  readingFiles = false;
   elements.deskForm.classList.remove("is-drop-target");
-  drawDeskImages();
+  drawDeskFiles();
 }
 
-function readImage(file) {
+function readAttachment(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onload = () => resolve({ file, url: reader.result });
+    reader.onload = () => {
+      const type = attachmentMediaType(file.name);
+      const image = type?.startsWith("image/");
+      const data = reader.result.slice(reader.result.indexOf(",") + 1);
+      resolve({ file, data, image, url: image ? "data:" + type + ";base64," + data : undefined });
+    };
     reader.onerror = () => reject(reader.error);
     reader.readAsDataURL(file);
   });
 }
 
-async function addDeskImages(files) {
-  if (!files.length || !openedDesk || !adminCode || readingImages || queuedRequests.has(openedDesk)) return;
+async function addDeskFiles(files) {
+  if (!files.length || !openedDesk || !adminCode || readingFiles || queuedRequests.has(openedDesk)) return;
   const batch = [...files];
-  const totalBytes = batch.reduce((sum, file) => sum + file.size, 0) +
-    attachedImages.reduce((sum, { file }) => sum + file.size, 0);
-  if (batch.some((file) => !IMAGE_TYPES.includes(file.type) || !file.size) ||
-      attachedImages.length + batch.length > MAX_IMAGES || totalBytes > MAX_IMAGE_BYTES) {
-    deskStatus(elements.deskSendStatus, IMAGE_LIMIT_TEXT, true);
+  const all = [...attachedFiles.map(({ file }) => file), ...batch];
+  const totalBytes = all.reduce((sum, file) => sum + file.size, 0);
+  const imageBytes = all.filter(({ name }) => attachmentMediaType(name)?.startsWith("image/"))
+    .reduce((sum, file) => sum + file.size, 0);
+  if (batch.some((file) => !file.name || file.name.length > 180 || !file.size) ||
+      all.length > MAX_FILES || totalBytes > MAX_FILE_BYTES || imageBytes > MAX_IMAGE_BYTES) {
+    deskStatus(elements.deskSendStatus, FILE_LIMIT_TEXT, true);
     return;
   }
   const generation = deskGeneration;
-  readingImages = true;
-  deskStatus(elements.deskSendStatus, "Reading images…");
+  readingFiles = true;
+  deskStatus(elements.deskSendStatus, "Reading attachments…");
   drawDeskControls();
   try {
-    const images = await Promise.all(batch.map(readImage));
+    const uploads = await Promise.all(batch.map(readAttachment));
     if (generation !== deskGeneration) return;
-    attachedImages.push(...images);
+    attachedFiles.push(...uploads);
     deskStatus(elements.deskSendStatus, "");
-    drawDeskImages();
+    drawDeskFiles();
   } catch {
-    if (generation === deskGeneration) deskStatus(elements.deskSendStatus, "Couldn’t read the selected images.", true);
+    if (generation === deskGeneration) deskStatus(elements.deskSendStatus, "Couldn’t read the selected files.", true);
   } finally {
     if (generation === deskGeneration) {
-      readingImages = false;
+      readingFiles = false;
       drawDeskControls();
     }
   }
 }
 
-elements.deskImageInput.accept = IMAGE_TYPES.join(",");
-elements.deskAttach.addEventListener("click", () => elements.deskImageInput.click());
-elements.deskImageInput.addEventListener("change", () => {
-  void addDeskImages(elements.deskImageInput.files);
-  elements.deskImageInput.value = "";
+elements.deskAttach.addEventListener("click", () => elements.deskFileInput.click());
+elements.deskFileInput.addEventListener("change", () => {
+  void addDeskFiles(elements.deskFileInput.files);
+  elements.deskFileInput.value = "";
 });
 
 elements.desk.addEventListener("dragover", (event) => {
@@ -568,13 +615,13 @@ elements.desk.addEventListener("drop", (event) => {
   if (!event.dataTransfer.types.includes("Files")) return;
   event.preventDefault();
   elements.deskForm.classList.remove("is-drop-target");
-  void addDeskImages(event.dataTransfer.files);
+  void addDeskFiles(event.dataTransfer.files);
 });
 elements.deskForm.addEventListener("paste", (event) => {
-  const files = Array.from(event.clipboardData?.files ?? []).filter((file) => file.type.startsWith("image/"));
+  const files = Array.from(event.clipboardData?.files ?? []);
   if (!files.length) return;
   event.preventDefault();
-  void addDeskImages(files);
+  void addDeskFiles(files);
 });
 
 elements.deskForm.addEventListener("submit", async (event) => {
@@ -582,10 +629,10 @@ elements.deskForm.addEventListener("submit", async (event) => {
   const chat = openedDesk;
   const generation = deskGeneration;
   const prompt = elements.deskPrompt.value.trim();
-  const images = attachedImages.map(({ url }) => url);
-  if (!chat || !adminCode || readingImages || queuedRequests.has(chat)) return;
-  if (!prompt && !images.length) {
-    deskStatus(elements.deskSendStatus, "Write a message or attach an image.", true);
+  const files = attachedFiles.map(({ file, data }) => ({ name: file.name, data }));
+  if (!chat || !adminCode || readingFiles || queuedRequests.has(chat)) return;
+  if (!prompt && !files.length) {
+    deskStatus(elements.deskSendStatus, "Write a message or attach a file.", true);
     elements.deskPrompt.focus();
     return;
   }
@@ -596,11 +643,11 @@ elements.deskForm.addEventListener("submit", async (event) => {
     await request(chatUrl(chat), {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: "Bearer " + adminCode },
-      body: JSON.stringify({ prompt, images }),
+      body: JSON.stringify({ prompt, files }),
     });
     if (generation === deskGeneration) {
       if (elements.deskPrompt.value.trim() === prompt) elements.deskPrompt.value = "";
-      resetDeskImages();
+      resetDeskFiles();
       deskStatus(elements.deskSendStatus, "");
     }
   } catch (error) {
@@ -614,13 +661,28 @@ elements.deskForm.addEventListener("submit", async (event) => {
   }
 });
 
+if (!("closedBy" in elements.desk)) {
+  function onBackdrop(event) {
+    if (event.target !== elements.desk) return false;
+    const bounds = elements.desk.getBoundingClientRect();
+    return event.clientX < bounds.left || event.clientX > bounds.right ||
+      event.clientY < bounds.top || event.clientY > bounds.bottom;
+  }
+  let startedOutside = false;
+  elements.desk.addEventListener("pointerdown", (event) => { startedOutside = onBackdrop(event); });
+  elements.desk.addEventListener("click", (event) => {
+    if (startedOutside && onBackdrop(event)) elements.desk.close();
+    startedOutside = false;
+  });
+}
+
 elements.desk.addEventListener("close", () => {
   deskGeneration++;
   openedDesk = undefined;
   resetDeskFeed();
-  elements.deskMessages.replaceChildren();
+  elements.deskTranscript.replaceChildren();
   elements.deskForm.reset();
-  resetDeskImages();
+  resetDeskFiles();
 });
 
 function floorOptions(selected) {
@@ -726,7 +788,10 @@ async function changeLayout(action, successMessage) {
   }
 }
 
-elements.search.addEventListener("input", drawOffice);
+elements.search.addEventListener("input", () => {
+  completions.show();
+  drawOffice();
+});
 document.querySelector(".filters").addEventListener("click", (event) => {
   const button = event.target.closest("[data-filter]");
   if (!button) return;
@@ -737,6 +802,7 @@ document.querySelector(".filters").addEventListener("click", (event) => {
 elements.floorNav.addEventListener("click", (event) => {
   const button = event.target.closest("[data-floor]");
   if (!button) return;
+  completions.show();
   selectedFloor = button.dataset.floor;
   elements.search.value = "";
   drawOffice();

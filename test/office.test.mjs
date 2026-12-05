@@ -341,3 +341,59 @@ test("desk chat queues image-only prompts and shows saved images with the record
     { role: "assistant", text: "I can see the image.", sentAt: Date.parse(replyTime), html: "<p>I can see the image.</p>\n" },
   ]);
 });
+
+test("desk chat submits audio as media and keeps other files in the hub data directory", async (t) => {
+  const root = await fixtureDirectory(t);
+  const codexHome = join(root, "codex");
+  const dataDir = join(root, "layout");
+  const chat = await writeChat(codexHome, join(root, "project"));
+  const submissions = [];
+  const { server, adminToken } = createHub({
+    codexHome, dataDir, async queueMessage(submission) { submissions.push(submission); },
+  });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  t.after(() => new Promise((done) => server.close(done)));
+  const origin = "http://127.0.0.1:" + server.address().port;
+  const post = (files, authorization = "Bearer " + adminToken) => fetch(origin + "/api/chats/" + chat.id, {
+    method: "POST",
+    headers: { Authorization: authorization, Origin: origin, "Content-Type": "application/json" },
+    body: JSON.stringify({ prompt: "Review these files.", files }),
+  });
+  const mp3 = Buffer.from("ID3 example audio").toString("base64");
+  const notes = Buffer.from("The release notes are attached.\n").toString("base64");
+  const files = [{ name: "memo.mp3", data: mp3 }, { name: "release notes.md", data: notes }];
+  assert.equal((await post(files, "Bearer wrong")).status, 401);
+  assert.equal((await post([{ name: "../outside.md", data: notes }])).status, 400);
+  assert.equal((await post([{ name: "invalid.txt", data: "not base64" }])).status, 400);
+  assert.equal(submissions.length, 0);
+  assert.equal((await post(files)).status, 202);
+  const [sent] = submissions;
+  assert.equal(sent.threadId, chat.id);
+  assert.deepEqual(sent.media, [{ type: "audio", url: "data:audio/mpeg;base64," + mp3 }]);
+  assert.match(sent.prompt, /^Review these files\.\n\nAttached files\n- /);
+  const path = sent.prompt.split("\n- ")[1];
+  assert.equal(dirname(dirname(path)), join(dataDir, "attachments"));
+  assert.equal(basename(path), "1-release_notes.md");
+  assert.equal(await readFile(path, "utf8"), "The release notes are attached.\n");
+});
+
+test("office marks a completed reply once and preserves it when the next turn starts or is interrupted", async (t) => {
+  const root = await fixtureDirectory(t);
+  const codexHome = join(root, "codex");
+  const chat = await writeChat(codexHome, join(root, "project"));
+  const source = createCodexSource(codexHome, { cacheMs: 0 });
+  const checkedChat = async () => (await source.list()).projects[0].chats[0];
+  const completed = "2026-12-05T13:42:08.456Z";
+  const append = (type, fields = {}, timestamp = new Date().toISOString()) => appendFile(chat.file,
+    JSON.stringify({ timestamp, type: "event_msg", payload: { type, ...fields } }) + "\n");
+  await append("task_started");
+  assert.equal((await checkedChat()).replyCompletedAt, undefined);
+  await append("task_complete", { last_agent_message: "The build is ready." }, completed);
+  assert.equal((await checkedChat()).replyCompletedAt, Date.parse(completed));
+  await append("task_started");
+  assert.equal((await checkedChat()).status, "working");
+  assert.equal((await checkedChat()).replyCompletedAt, Date.parse(completed));
+  await append("turn_aborted");
+  await append("task_complete");
+  assert.equal((await checkedChat()).replyCompletedAt, Date.parse(completed));
+});

@@ -20,7 +20,13 @@
       <input id="search" type="search" placeholder="Find a project or chat" aria-label="Find a project or chat">
       <kbd aria-hidden="true">/</kbd>
     </label>
-    <button type="button" id="manage" class="manage-button" disabled>Manage office</button>
+    <div class="topbar-actions">
+      <div class="office-tabs" role="tablist" aria-label="Office views">
+        <button type="button" id="office-tab" class="text-button" role="tab" aria-controls="office-view" aria-selected="true">Office</button>
+        <button type="button" id="done-tab" class="text-button" role="tab" aria-controls="done-view" aria-selected="false" tabindex="-1">Done (0)</button>
+      </div>
+      <button type="button" id="manage" class="manage-button" disabled>Manage office</button>
+    </div>
   </header>
   <div class="app-shell">
     <aside class="sidebar" aria-label="Office navigation">
@@ -37,26 +43,39 @@
       </div>
     </aside>
     <main id="main">
-      <div class="floor-header">
-        <div>
-          <h1 id="floor-name">Office</h1>
-          <p class="floor-count muted" id="floor-count"></p>
+      <section id="office-view" role="tabpanel" aria-labelledby="office-tab">
+        <div class="floor-header">
+          <div>
+            <h1 id="floor-name">Office</h1>
+            <p class="floor-count muted" id="floor-count"></p>
+          </div>
+          <div class="filters" aria-label="Filter chats">
+            <button type="button" data-filter="all" aria-pressed="true">All desks</button>
+            <button type="button" data-filter="working" aria-pressed="false"><span class="status-dot working" aria-hidden="true"></span> Working</button>
+          </div>
         </div>
-        <div class="filters" aria-label="Filter chats">
-          <button type="button" data-filter="all" aria-pressed="true">All desks</button>
-          <button type="button" data-filter="working" aria-pressed="false"><span class="status-dot working" aria-hidden="true"></span> Working</button>
+        <p class="notice" id="notice" role="status" hidden></p>
+        <div class="floor-stage">
+          <div class="rooms" id="rooms" aria-label="Project rooms">
+            <p class="empty-state">Reading Codex sessions…</p>
+          </div>
         </div>
-      </div>
-      <p class="notice" id="notice" role="status" hidden></p>
-      <div class="floor-stage">
-        <div class="rooms" id="rooms" aria-label="Project rooms">
-          <p class="empty-state">Reading Codex sessions…</p>
+      </section>
+      <section id="done-view" role="tabpanel" aria-labelledby="done-tab" hidden>
+        <div class="floor-header">
+          <h1>Done</h1>
+          <div class="done-actions">
+            <button id="done-sound" class="text-button" type="button" aria-pressed="true">Sound on</button>
+            <button id="done-clear" class="text-button" type="button" disabled>Clear list</button>
+          </div>
         </div>
-      </div>
+        <ul id="done-list" class="done-list" aria-label="Completed chats"></ul>
+        <p id="done-empty" class="empty-state">New completed replies will appear here.</p>
+      </section>
     </main>
   </div>
 
-  <dialog id="desk" class="desk-dialog" aria-labelledby="desk-title">
+  <dialog id="desk" class="desk-dialog" aria-labelledby="desk-title" closedby="any">
     <header class="dialog-header">
       <div>
         <p class="muted dialog-context" id="desk-context"></p>
@@ -85,15 +104,22 @@
           <ol id="desk-event-list" class="chat-events"></ol>
         </details>
       </section>
-      <div id="desk-messages" class="chat-messages" role="log" aria-label="Recent messages" tabindex="0" hidden></div>
+      <div id="desk-messages" class="chat-messages" role="log" aria-label="Recent messages" tabindex="0" hidden>
+        <div id="desk-transcript" class="chat-transcript"></div>
+        <div id="desk-working-bubble" class="chat-bubble chat-working-bubble" aria-hidden="true" hidden>
+          <strong class="chat-author">Codex</strong>
+          <span class="chat-working-dots"><i></i><i></i><i></i></span>
+          <span id="desk-working-text"></span>
+        </div>
+      </div>
       <button id="desk-unlock" class="action-button" type="button" hidden>Unlock desk chat</button>
       <form id="desk-prompt-form" class="chat-composer" hidden>
         <label id="desk-prompt-label" for="desk-prompt">Message</label>
         <textarea id="desk-prompt" rows="3" maxlength="4000"></textarea>
-        <ul id="desk-image-previews" class="chat-image-previews" aria-label="Attached images" hidden></ul>
-        <input id="desk-image-input" type="file" multiple hidden>
+        <ul id="desk-file-previews" class="chat-file-previews" aria-label="Attached files" hidden></ul>
+        <input id="desk-file-input" type="file" multiple hidden>
         <div class="chat-actions">
-          <button id="desk-attach" class="text-button" type="button" title="Choose images, or drop or paste them into the chat">Attach images</button>
+          <button id="desk-attach" class="text-button" type="button" title="Choose files, or drop or paste them into the chat">Attach files</button>
           <p id="desk-send-status" class="chat-status" role="status"></p>
           <button id="desk-send" class="action-button" type="submit">Send to Codex</button>
         </div>
