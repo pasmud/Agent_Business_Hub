@@ -9,10 +9,12 @@ import { Button } from "@/components/glass/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/glass/card";
 import { Input } from "@/components/glass/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/glass/tabs";
-import { AgentDesk } from "@/components/agent-desk";
+import { AgentDesk, deskState, deskStateLabels } from "@/components/agent-desk";
 import { ManageOffice } from "@/components/manage-office";
-import { count, officeRooms, readSetting, saveSetting, statusLabels, timeFormat, useOffice } from "@/lib/office";
+import { Workspace } from "@/components/workspace";
+import { count, officeRooms, readSetting, saveSetting, timeFormat, useOffice } from "@/lib/office";
 import { useCompletions } from "@/lib/completions";
+import { useWorkspaces } from "@/lib/workspaces";
 import "./styles.css";
 
 const initialTheme = readSetting("agent-business-hub.appearance") ??
@@ -55,16 +57,23 @@ function FloorNavigation({ floors, rooms, floorId, onFloor, connection, dragging
 function RoomCard({ room, editable, expanded, onExpand, onDesk, onDragStart, onDragEnd }) {
   const desks = expanded ? room.chats : room.chats.slice(0, 6);
   const active = room.chats.some(({ status }) => status === "working");
+  const accent = [...room.id].reduce((sum, char) => sum + char.charCodeAt(0), 0) % 4;
   return (
-    <Card asChild material="solid" elevation="flat" size="sm" className="room-card">
-      <article draggable={editable} aria-label={room.roomName + " room"} data-room={room.id}
+    <article aria-label={room.roomName + " room"} data-room={room.id}>
+      <Card material="solid" elevation="flat" size="sm" className="room-card" draggable={editable}
         onDragStart={(event) => onDragStart(event, room.id)} onDragEnd={onDragEnd}>
         <CardHeader className="room-card-heading">
-          <span className="room-icon" data-active={active}><Folder aria-hidden /></span>
+          <span className="room-icon" data-active={active} data-accent={accent}><Folder aria-hidden /></span>
           <CardTitle title={room.roomName}>{room.roomName}</CardTitle>
           <Badge variant="secondary" className="room-count">{count(room.chats.length, "desk")}</Badge>
+          {room.chats.length > 6 && <Button type="button" variant="ghost" size="icon-xs" className="room-expand"
+            aria-label={(expanded ? "Collapse " : "Expand ") + room.roomName} title={expanded ? "Show fewer desks" : "Show all desks"}
+            aria-expanded={expanded} aria-controls={"desks-" + room.id} onClick={onExpand}
+            onDragStart={(event) => { event.preventDefault(); event.stopPropagation(); }}>
+            <ChevronDown aria-hidden className={expanded ? "rotate-180" : undefined} />
+          </Button>}
         </CardHeader>
-        <CardContent className="room-desk-list">
+        <CardContent className="room-desk-list" id={"desks-" + room.id}>
           {desks.map((chat) => <Button key={chat.id} type="button" variant="ghost" size="sm" shape="rounded"
             className="desk-link" data-chat={chat.id} onClick={() => onDesk(room.id, chat.id)}
             onKeyDown={(event) => {
@@ -72,7 +81,7 @@ function RoomCard({ room, editable, expanded, onExpand, onDesk, onDragStart, onD
             }}>
             <MessageCircle aria-hidden />
             <span className="desk-name" title={chat.title}>{chat.title}</span>
-            <span className="desk-state"><i className="status-dot" data-state={chat.status} />{statusLabels[chat.status]}</span>
+            <span className="desk-state"><i className="status-dot" data-state={deskState(chat)} />{deskStateLabels[deskState(chat)]}</span>
           </Button>)}
           {room.chats.length > 6 && <Button type="button" variant="ghost" size="sm" className="desk-expand"
             aria-expanded={expanded} onClick={onExpand}>
@@ -80,8 +89,8 @@ function RoomCard({ room, editable, expanded, onExpand, onDesk, onDragStart, onD
             {expanded ? "Show fewer desks" : "Show all " + room.chats.length + " desks"}
           </Button>}
         </CardContent>
-      </article>
-    </Card>
+      </Card>
+    </article>
   );
 }
 
@@ -168,7 +177,7 @@ function DoneWorkspace({ completions, onDesk }) {
 
 function App() {
   const [theme, setTheme] = useState(initialTheme);
-  const [tab, setTab] = useState("office");
+  const [tab, setTab] = useState(() => readSetting("agent-business-hub.view") === "workspaces" ? "workspaces" : "office");
   const [floorId, setFloor] = useState("main");
   const [search, setSearch] = useState("");
   const [token, setToken] = useState("");
@@ -180,6 +189,7 @@ function App() {
   const searchInput = useRef(null);
   const onUnauthorized = useCallback(() => setToken(""), []);
   const { office, connection, saving, changeLayout, dragging } = useOffice(token, onUnauthorized);
+  const workspaces = useWorkspaces();
   const rooms = useMemo(() => officeRooms(office), [office]);
   const completions = useCompletions(rooms, office?.available);
   const floors = office?.layout.floors ?? [];
@@ -193,6 +203,8 @@ function App() {
     saveSetting("agent-business-hub.appearance", next);
     setTheme(next);
   }
+
+  useEffect(() => saveSetting("agent-business-hub.view", tab), [tab]);
 
   useEffect(() => {
     function focusSearch(event) {
@@ -239,6 +251,7 @@ function App() {
   }
 
   const openDesk = (roomId, chatId) => setDesk({ roomId, chatId });
+  const unlockDesk = () => { setUnlockingDesk(true); setManage(true); };
   const themeLabel = theme === "dark" ? "Switch to light mode" : "Switch to dark mode";
   return <>
     <a href="#workspace" className="skip-link">Skip to the office</a>
@@ -254,6 +267,7 @@ function App() {
         </div>
         <TabsList aria-label="Office views">
           <TabsTrigger value="office">Office</TabsTrigger>
+          <TabsTrigger value="workspaces">Workspaces</TabsTrigger>
           <TabsTrigger value="done">Done ({completions.entries.length})</TabsTrigger>
         </TabsList>
         <div className="toolbar-actions">
@@ -276,9 +290,12 @@ function App() {
           event.dataTransfer.effectAllowed = "move";
         }} />
       <DoneWorkspace completions={completions} onDesk={openDesk} />
+      <Workspace rooms={rooms} state={workspaces} active={tab === "workspaces"} token={token}
+        onUnlock={unlockDesk} onUnauthorized={onUnauthorized} />
     </Tabs>
     {chat && <AgentDesk key={chat.id} chat={chat} room={room} token={token} onUnauthorized={onUnauthorized}
-      onClose={() => setDesk(null)} onUnlock={() => { setUnlockingDesk(true); setManage(true); }} />}
+      onClose={() => setDesk(null)} onUnlock={unlockDesk}
+      onDock={() => { workspaces.dock(chat.id); setDesk(null); setTab("workspaces"); }} />}
     {manage && <ManageOffice office={office} rooms={rooms} token={token} onClose={() => setManage(false)}
       saving={saving} onChange={onChange}
       onUnlock={(code) => { setToken(code); if (unlockingDesk) setManage(false); }} />}

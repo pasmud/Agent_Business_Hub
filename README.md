@@ -17,15 +17,21 @@ Use the floor navigator or search to find a chat. Click its desk, or focus it an
 
 ### Chat from a desk
 
-Open a desk and unlock office management to send a follow-up and see saved Codex messages. Assistant replies appear automatically with Markdown formatting. The activity panel shows when a turn starts, tools run, or a reply is saved. Expand **Recent activity** to see the last recorded events.
+Open a desk and unlock office management to send a follow-up and see saved Codex messages. Replies use the chat’s name and render Markdown headings, links, tables, task lists, and Mermaid diagrams. The chat dot shows green for idle, blinking orange for working, and blue for done. Expand **Recent activity** to see the last recorded events.
 
 The composer shows the project room and chat name. Saved messages display their timestamps in the browser’s local time. Use **Attach files**, drop files onto a desk chat, or paste an image into the composer. Each message supports up to four files and 16 MB total. PNG, JPEG, and WebP images can total up to 8 MB. MP3, WAV, M4A, OGG, and WebM audio go to Codex as media inputs. Other files are saved under the hub’s data directory in `attachments/` and referenced by path so Codex can read them.
 
 While Codex works, the left side of the transcript shows its current activity. Click outside the chat to close it. Switch to **Done** to open chats with newly completed replies. The tab counts each chat once. The hub plays a short sound on completion after you interact with the page. Use **Sound off** to mute it and **Clear list** to start the count over.
 
-The hub uses the Codex CLI’s `queue` command to submit prompts to the same chat ID. The **Waiting for Codex** status shows how many prompts are waiting to be picked up. Open the original chat in Codex if it needs to resume.
+Unsent text stays in the same browser tab when a chat closes, docks, or reloads. Selected files stay attached while the page remains open. Use the microphone button for dictation in browsers with speech recognition. The browser may use its speech provider to transcribe audio.
+
+Open **Queued** to edit or withdraw prompts before Codex picks them up. Use **Edit and resend** on a saved prompt to send a revision as a follow-up. The chat shows its recorded model. Model changes and **Stop reply** are available when the shared Codex App Server owns the chat. For a chat owned only by Codex Desktop, change the model or interrupt the reply in Desktop.
 
 Use a Codex CLI that supports `codex queue`. Media messages use the App Server’s `thread/queue/add` method. On Windows, set `AGENT_HUB_CODEX_BIN` to a compatible `codex.exe` if the hub can’t find it on your path.
+
+### Save a workspace
+
+Drag the edge of a desk window to resize it, or focus its resize handle and use the arrow keys. Select **Dock chat** to place it in a workspace. In **Workspaces**, create named layouts, add chats from any room, and arrange them side by side, stacked, or in a grid. Pane order and sizes are saved in the current browser.
 
 ### Manage the office
 
@@ -46,6 +52,6 @@ The hub listens on `127.0.0.1`. Layout changes write to `~/.agent-business-hub/l
 
 Run `npm test` to verify Codex discovery, admin access, layout persistence, and live desk chat updates. Start each change with a GitHub issue, implement it on a feature branch, and link the issue in the pull request.
 
-The React frontend builds locally with `npm run build`. **Office** and **Done** use a fixed viewport. Floor navigation, workspace content, chat history, and office settings have their own scroll areas. The appearance button in the toolbar switches between the supplied light and dark palettes.
+The React frontend builds locally with `npm run build`. The app uses a fixed viewport. Floor navigation, workspace content, chat history, and office settings have their own scroll areas. The appearance button in the toolbar switches between the supplied light and dark palettes.
 
 Use the Glasscn shadcn components under `src/components/glass` for UI changes. The hub serves the font, CSS, and JavaScript locally. Scheme tokens live in `src/styles/palettes.css`. The vendored web components and registry CSS are covered by `licenses/glasscn.txt`. [Reviewed Glasscn revision](https://github.com/TimMikeladze/glasscn/tree/1e9fd4320a944e75819dbf2b6837f667affb6353)
