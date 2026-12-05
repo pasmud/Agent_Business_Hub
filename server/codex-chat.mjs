@@ -1,18 +1,25 @@
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { randomUUID } from "node:crypto";
 import { open, stat } from "node:fs/promises";
 import { isAbsolute } from "node:path";
+import { createInterface } from "node:readline";
 import { DatabaseSync } from "node:sqlite";
 import { promisify } from "node:util";
 import MarkdownIt from "markdown-it";
+import { MAX_IMAGES } from "../public/chat-images.js";
+import { MAX_IMAGE_DATA_LENGTH, previewImage } from "./chat-images.mjs";
 import { createActivity } from "./codex-activity.mjs";
 import { STALE_AFTER_MS } from "./codex-sessions.mjs";
 
 const run = promisify(execFile);
-const TRANSCRIPT_TAIL_BYTES = 8 * 1024 * 1024;
+// A saved turn can contain both a display item and a model message with image data.
+const TRANSCRIPT_TAIL_BYTES = 24 * 1024 * 1024;
 const RECENT_MESSAGES = 40;
 const CONTEXT_PREFIX = /^(?:<environment_context(?:>|[\s/])|<permissions instructions>|<collaboration_mode>|<skills_instructions>|<user_instructions>|<system-reminder(?:>|[\s/])|# AGENTS\.md instructions)/;
 const LIVE_MESSAGE_TYPES = new Map([["UserMessage", "user"], ["AgentMessage", "assistant"]]);
 const LEGACY_MESSAGE_TYPES = new Map([["user_message", "user"], ["agent_message", "assistant"]]);
+const IMAGE_PART_TYPES = new Set(["image", "input_image", "local_image", "localImage"]);
+const IMAGE_MARKER = /^(?:<image(?: name=.*)?>|<\/image>)$/;
 const markdown = new MarkdownIt({ html: false });
 markdown.validateLink = (url) => /^(?:https?:\/\/|mailto:)/i.test(url);
 markdown.renderer.rules.image = (tokens, index) => markdown.utils.escapeHtml(tokens[index].content);
@@ -29,18 +36,23 @@ export class CodexChatError extends Error {
   }
 }
 
+function userMessageImages(content) {
+  return content.filter((part) => IMAGE_PART_TYPES.has(part?.type))
+    .slice(0, MAX_IMAGES).map((part) => previewImage(part.url ?? part.image_url));
+}
+
 function visibleMessage(record) {
   const item = record?.payload;
   if (record?.type === "event_msg" && item?.type === "item_completed") {
     const message = item.item;
     const role = LIVE_MESSAGE_TYPES.get(message?.type);
     if (!role || message.moderation?.moderated || message.phase === "analysis") return null;
+    const content = Array.isArray(message.content) ? message.content : [];
     return {
       role,
-      text: Array.isArray(message.content)
-        ? message.content.filter((part) => /^(?:text|Text)$/.test(part?.type) && typeof part.text === "string")
-          .map((part) => part.text).join("\n")
-        : "",
+      text: content.filter((part) => /^(?:text|Text)$/.test(part?.type) && typeof part.text === "string")
+        .map((part) => part.text).join("\n"),
+      images: role === "user" ? userMessageImages(content) : [],
       source: "item",
       phase: message.phase,
     };
@@ -49,17 +61,22 @@ function visibleMessage(record) {
   if (record?.type === "response_item" && item?.type === "message" &&
       (item.role === "user" || item.role === "assistant") && item.phase !== "analysis") {
     const contentType = item.role === "user" ? "input_text" : "output_text";
-    const text = Array.isArray(item.content)
-      ? item.content.filter((part) => part?.type === contentType && typeof part.text === "string" &&
-        (item.role !== "user" || !CONTEXT_PREFIX.test(part.text.trimStart())))
-        .map((part) => part.text).join("\n")
-      : "";
-    return { role: item.role, text, source: "response", phase: item.phase };
+    const content = Array.isArray(item.content) ? item.content : [];
+    const images = item.role === "user" ? userMessageImages(content) : [];
+    const text = content.filter((part) => part?.type === contentType && typeof part.text === "string" &&
+      (item.role !== "user" || !CONTEXT_PREFIX.test(part.text.trimStart())) &&
+      (!images.length || !IMAGE_MARKER.test(part.text.trim()))).map((part) => part.text).join("\n");
+    return { role: item.role, text, images, source: "response", phase: item.phase };
   }
 
   const role = record?.type === "event_msg" && LEGACY_MESSAGE_TYPES.get(item?.type);
-  if (role && typeof item.message === "string") return { role, text: item.message, source: "event" };
+  if (role && typeof item.message === "string") return { role, text: item.message, images: [], source: "event" };
   return null;
+}
+
+function sameAttachments(left, right) {
+  return !left.length || !right.length || (left.length === right.length &&
+    left.every((image, index) => !image || !right[index] || image === right[index]));
 }
 
 async function readSavedChat(file, size) {
@@ -81,25 +98,39 @@ async function readSavedChat(file, size) {
     }
     const message = visibleMessage(record);
     activity.observe(record, message);
-    const text = message?.text.trim();
-    if (!text) continue;
+    if (!message) continue;
+    const { role, images, source } = message;
+    const text = message.text.trim();
+    if (!text && !images.length) continue;
+    const recordedAt = Date.parse(record.timestamp);
+    const time = Number.isFinite(recordedAt) ? recordedAt : record.payload?.completed_at_ms;
+    const sentAt = Number.isSafeInteger(time) && Math.abs(time) <= 8640000000000000 ? time : undefined;
 
     const previous = messages.at(-1);
     // Codex can save both a display item and a model message for one chat bubble.
-    if (previous?.role === message.role && previous.text === text &&
-        !previous.sources.has(message.source)) {
-      previous.sources.add(message.source);
+    if (previous?.role === role && previous.text === text && !previous.sources.has(source) &&
+        sameAttachments(previous.images, images)) {
+      previous.sources.add(source);
+      previous.sentAt ??= sentAt;
+      if (images.length) previous.images = images.map((image, index) => image ?? previous.images[index] ?? null);
     } else {
-      messages.push({ role: message.role, text, sources: new Set([message.source]) });
+      messages.push({ role, text, sentAt, images, sources: new Set([source]) });
       if (messages.length > RECENT_MESSAGES) messages.shift();
     }
   }
 
-  return {
-    activity,
-    messages: messages.map(({ role, text }) =>
-      role === "assistant" ? { role, text, html: markdown.render(text) } : { role, text }),
-  };
+  let previewBudget = MAX_IMAGE_DATA_LENGTH;
+  const transcript = messages.reverse().map(({ role, text, sentAt, images }) => {
+    const message = { role, text, sentAt };
+    if (role === "assistant") message.html = markdown.render(text);
+    if (images.length) message.images = images.map((image) => {
+      if (!image || image.length > previewBudget) return null;
+      previewBudget -= image.length;
+      return image;
+    });
+    return message;
+  }).reverse();
+  return { activity, messages: transcript };
 }
 
 export function createSavedChatReader(path) {
@@ -143,7 +174,64 @@ export async function readQueueStatus(path, threadId) {
   }
 }
 
-export async function queueCodexMessage({ codexHome, threadId, prompt }) {
+async function queueImagePrompt(executable, env, threadId, prompt, images) {
+  const child = spawn(executable, ["app-server", "--listen", "stdio://"], {
+    env, windowsHide: true, stdio: ["pipe", "pipe", "ignore"],
+  });
+  const replies = createInterface({ input: child.stdout, crlfDelay: Infinity });
+  const send = (value) => child.stdin.write(JSON.stringify(value) + "\n");
+  let timeout;
+
+  try {
+    await new Promise((resolve, reject) => {
+      timeout = setTimeout(() => reject(new Error("Codex queue timed out")), 30000);
+      child.once("error", reject);
+      child.stdin.on("error", reject);
+      child.once("close", () => reject(new Error("Codex queue connection closed")));
+      replies.on("error", reject);
+      replies.on("line", (line) => {
+        let response;
+        try {
+          response = JSON.parse(line);
+        } catch {
+          return;
+        }
+        if (response?.id !== 1 && response?.id !== 2) return;
+        if (response.error) {
+          if (response.id === 2 && (response.error.code === -32601 ||
+              /unknown variant .thread\/queue\/add/.test(response.error.message))) {
+            reject(new CodexChatError("Update Codex to attach images from a desk."));
+          } else {
+            reject(new Error("Codex rejected the queue request"));
+          }
+          return;
+        }
+        if (response.id === 1 && response.result) {
+          send({ method: "initialized" });
+          const input = images.map((url) => ({ type: "image", url }));
+          if (prompt) input.unshift({ type: "text", text: prompt });
+          send({ id: 2, method: "thread/queue/add", params: { threadId, input, clientUserMessageId: randomUUID() } });
+        } else if (response.id === 2 && response.result?.queuedSubmission?.id) {
+          resolve();
+        }
+      });
+      send({
+        id: 1,
+        method: "initialize",
+        params: { clientInfo: { name: "agent_business_hub", version: "0.1.0" }, capabilities: { experimentalApi: true } },
+      });
+    });
+  } finally {
+    clearTimeout(timeout);
+    replies.close();
+    child.stdin.end();
+    const stop = setTimeout(() => child.kill(), 2000);
+    stop.unref();
+    child.once("close", () => clearTimeout(stop));
+  }
+}
+
+export async function queueCodexMessage({ codexHome, threadId, prompt, images = [] }) {
   const override = process.env.AGENT_HUB_CODEX_BIN;
   const executable = override || (process.platform === "win32" ? "codex.exe" : "codex");
   if (override && (!isAbsolute(override) ||
@@ -154,6 +242,10 @@ export async function queueCodexMessage({ codexHome, threadId, prompt }) {
   const env = { ...process.env, CODEX_HOME: codexHome };
   delete env.AGENT_HUB_ADMIN_TOKEN;
   try {
+    if (images.length) {
+      await queueImagePrompt(executable, env, threadId, prompt, images);
+      return;
+    }
     await run(executable, ["queue", "--thread", threadId, "--message=" + prompt], {
       env,
       windowsHide: true,
@@ -161,6 +253,7 @@ export async function queueCodexMessage({ codexHome, threadId, prompt }) {
       maxBuffer: 65536,
     });
   } catch (error) {
+    if (error instanceof CodexChatError) throw error;
     if (error.code === "ENOENT") {
       throw new CodexChatError("The Codex CLI was not found. Set AGENT_HUB_CODEX_BIN to its executable.");
     }

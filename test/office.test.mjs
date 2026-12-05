@@ -285,3 +285,59 @@ test("desk feed reports queue, thinking, tool activity, and formatted replies on
     await reader.cancel().catch(() => {});
   }
 });
+
+test("desk chat queues image-only prompts and shows saved images with the recorded message times", async (t) => {
+  const root = await fixtureDirectory(t);
+  const codexHome = join(root, "codex");
+  const chat = await writeChat(codexHome, join(root, "project"));
+  const png = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aXskAAAAASUVORK5CYII=";
+  const queued = [];
+  const { server, adminToken } = createHub({
+    codexHome,
+    dataDir: join(root, "layout"),
+    async queueMessage(submission) {
+      queued.push(submission);
+    },
+  });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  t.after(() => new Promise((done) => server.close(done)));
+  const origin = "http://127.0.0.1:" + server.address().port;
+  const url = origin + "/api/chats/" + chat.id;
+  const authorization = { Authorization: "Bearer " + adminToken };
+  const post = (images, headers = {}) => fetch(url, {
+    method: "POST",
+    headers: { ...authorization, Origin: origin, "Content-Type": "application/json", ...headers },
+    body: JSON.stringify({ prompt: "", images }),
+  });
+  assert.equal((await post([png], { Origin: "http://other.local" })).status, 403);
+  assert.equal((await post([png], { Authorization: "Bearer wrong" })).status, 401);
+  assert.equal((await post(["https://example.com/image.png"])).status, 400);
+  assert.equal((await post(["data:image/svg+xml;base64,PHN2Zy8+"])).status, 400);
+  assert.equal((await post(["data:image/png;base64,aGVsbG8="])).status, 400);
+  assert.equal((await post(Array(5).fill(png))).status, 400);
+  assert.equal(queued.length, 0);
+  assert.equal((await post([png])).status, 202);
+  assert.deepEqual(queued, [{ codexHome, threadId: chat.id, prompt: "", images: [png] }]);
+
+  const userTime = "2026-12-05T13:22:01.234Z";
+  const replyTime = "2026-12-05T13:22:08.456Z";
+  const records = [
+    { timestamp: userTime, type: "response_item", payload: { type: "message", role: "user", content: [
+      { type: "input_text", text: "<image>" },
+      { type: "input_image", image_url: png },
+      { type: "input_text", text: "</image>" },
+    ] } },
+    { timestamp: userTime, type: "event_msg", payload: { type: "item_completed", item: {
+      type: "UserMessage", content: [{ type: "image", url: png }],
+    } } },
+    { timestamp: replyTime, type: "response_item", payload: { type: "message", role: "assistant", content: [
+      { type: "output_text", text: "I can see the image." },
+    ] } },
+  ];
+  await appendFile(chat.file, records.map((record) => JSON.stringify(record)).join("\n") + "\n");
+  const { messages } = await (await fetch(url, { headers: authorization })).json();
+  assert.deepEqual(messages, [
+    { role: "user", text: "", sentAt: Date.parse(userTime), images: [png] },
+    { role: "assistant", text: "I can see the image.", sentAt: Date.parse(replyTime), html: "<p>I can see the image.</p>\n" },
+  ]);
+});

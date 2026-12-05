@@ -1,3 +1,5 @@
+import { IMAGE_LIMIT_TEXT, IMAGE_TYPES, MAX_IMAGES, MAX_IMAGE_BYTES } from "./chat-images.js";
+
 const elements = {
   search: document.querySelector("#search"),
   manage: document.querySelector("#manage"),
@@ -27,6 +29,10 @@ const elements = {
   deskUnlock: document.querySelector("#desk-unlock"),
   deskForm: document.querySelector("#desk-prompt-form"),
   deskPrompt: document.querySelector("#desk-prompt"),
+  deskPromptLabel: document.querySelector("#desk-prompt-label"),
+  deskImageInput: document.querySelector("#desk-image-input"),
+  deskImagePreviews: document.querySelector("#desk-image-previews"),
+  deskAttach: document.querySelector("#desk-attach"),
   deskSend: document.querySelector("#desk-send"),
   deskSendStatus: document.querySelector("#desk-send-status"),
   manager: document.querySelector("#manager"),
@@ -36,6 +42,7 @@ const elements = {
 
 const statusLabels = { working: "Working", idle: "Idle", unknown: "State unknown", saved: "Saved" };
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+const messageTime = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "medium" });
 const activityTime = new Intl.DateTimeFormat(undefined, { timeStyle: "medium" });
 const activityLabels = {
   ready: "Ready for a message",
@@ -69,6 +76,8 @@ let managedProject;
 let openedDesk;
 let deskGeneration = 0;
 let deskFeed;
+let attachedImages = [];
+let readingImages = false;
 let displayedMessages;
 let displayedEvents = "";
 let unlockFromDesk = false;
@@ -245,6 +254,7 @@ function drawDeskDetails() {
   const chat = room?.chats.find((item) => item.id === openedDesk);
   elements.deskContext.textContent = room?.roomName ?? "";
   elements.deskTitle.textContent = chat?.title ?? "Chat unavailable";
+  elements.deskPromptLabel.textContent = chat ? "Message to " + room.roomName + " | " + chat.title : "Message";
   elements.deskDetail.innerHTML = chat ? `<dl class="metadata">
     <div><dt>Observed state</dt><dd><span class="status-dot ${chat.status}" aria-hidden="true"></span>${statusLabels[chat.status]}</dd></div>
     <div><dt>Last saved activity</dt><dd>${escapeHtml(dateFormat.format(new Date(chat.updatedAt)))}</dd></div>
@@ -259,6 +269,7 @@ function openDesk(id) {
   resetDeskFeed();
   elements.deskSession.open = false;
   elements.deskForm.reset();
+  resetDeskImages();
   elements.deskMessages.replaceChildren();
   deskStatus(elements.deskFeedStatus, adminCode ? "Loading recent messages…" : "");
   deskStatus(elements.deskSendStatus, "");
@@ -278,7 +289,10 @@ function drawDeskControls() {
   elements.deskActivity.hidden = !adminCode;
   elements.deskForm.hidden = !adminCode;
   elements.deskMessages.hidden = !adminCode;
-  elements.deskSend.disabled = queuedRequests.has(openedDesk);
+  const busy = readingImages || queuedRequests.has(openedDesk);
+  elements.deskSend.disabled = busy;
+  elements.deskAttach.disabled = busy;
+  for (const remove of elements.deskImagePreviews.querySelectorAll("button")) remove.disabled = busy;
   if (!adminCode) deskStatus(elements.deskFeedStatus, "Unlock office management to read and send chat messages.");
 }
 
@@ -286,11 +300,16 @@ function chatUrl(threadId) {
   return "/api/chats/" + encodeURIComponent(threadId);
 }
 
+function sameMessage(message, next) {
+  return message.role === next?.role && message.text === next.text && message.sentAt === next.sentAt &&
+    (message.images?.length ?? 0) === (next.images?.length ?? 0) &&
+    (!message.images || message.images.every((image, index) => image === next.images[index]));
+}
+
 function drawTranscript(messages) {
   const pane = elements.deskMessages;
   const previous = displayedMessages;
-  const sameStart = previous?.every((message, index) =>
-    message.role === messages[index]?.role && message.text === messages[index].text);
+  const sameStart = previous?.every((message, index) => sameMessage(message, messages[index]));
   if (sameStart && previous.length === messages.length) return;
   const atEnd = !previous || pane.scrollHeight - pane.clientHeight - pane.scrollTop < 30;
   displayedMessages = messages;
@@ -304,11 +323,20 @@ function drawTranscript(messages) {
   }
   for (const message of messages.slice(sameStart ? previous.length : 0)) {
     const bubble = document.createElement("article");
+    const byline = document.createElement("header");
     const author = document.createElement("strong");
     const content = document.createElement("div");
     bubble.className = message.role === "user" ? "chat-bubble user" : "chat-bubble";
     author.textContent = message.role === "user" ? "You" : "Codex";
     author.className = "chat-author";
+    byline.className = "chat-byline";
+    byline.append(author);
+    if (Number.isFinite(message.sentAt)) {
+      const timestamp = document.createElement("time");
+      timestamp.dateTime = new Date(message.sentAt).toISOString();
+      timestamp.textContent = messageTime.format(message.sentAt);
+      byline.append(timestamp);
+    }
     content.className = "chat-content";
     if (message.role === "assistant" && typeof message.html === "string") {
       // The local server renders Markdown with raw HTML and unsafe link schemes disabled.
@@ -317,7 +345,26 @@ function drawTranscript(messages) {
       content.textContent = message.text;
       content.classList.add("chat-plain");
     }
-    bubble.append(author, content);
+    bubble.append(byline);
+    if (message.text) bubble.append(content);
+    if (message.images?.length) {
+      const images = document.createElement("div");
+      images.className = "chat-sent-images";
+      message.images.forEach((url, index) => {
+        if (url) {
+          const preview = document.createElement("img");
+          preview.src = url;
+          preview.alt = "Attached image " + (index + 1);
+          preview.loading = "lazy";
+          images.append(preview);
+        } else {
+          const label = document.createElement("span");
+          label.textContent = "Image attached";
+          images.append(label);
+        }
+      });
+      bubble.append(images);
+    }
     pane.append(bubble);
   }
   if (atEnd) pane.scrollTop = pane.scrollHeight;
@@ -429,14 +476,116 @@ async function watchDeskChat() {
   }
 }
 
+function drawDeskImages() {
+  elements.deskImagePreviews.hidden = !attachedImages.length;
+  elements.deskImagePreviews.replaceChildren(...attachedImages.map((attached) => {
+    const item = document.createElement("li");
+    const preview = document.createElement("img");
+    const filename = document.createElement("span");
+    const remove = document.createElement("button");
+    preview.src = attached.url;
+    preview.alt = "";
+    filename.textContent = attached.file.name || "Pasted image";
+    filename.title = filename.textContent;
+    remove.type = "button";
+    remove.className = "chat-remove-image";
+    remove.textContent = "×";
+    remove.setAttribute("aria-label", "Remove " + filename.textContent);
+    remove.addEventListener("click", () => {
+      attachedImages = attachedImages.filter((image) => image !== attached);
+      drawDeskImages();
+      drawDeskControls();
+      elements.deskAttach.focus();
+    });
+    item.append(preview, filename, remove);
+    return item;
+  }));
+}
+
+function resetDeskImages() {
+  attachedImages = [];
+  readingImages = false;
+  elements.deskForm.classList.remove("is-drop-target");
+  drawDeskImages();
+}
+
+function readImage(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve({ file, url: reader.result });
+    reader.onerror = () => reject(reader.error);
+    reader.readAsDataURL(file);
+  });
+}
+
+async function addDeskImages(files) {
+  if (!files.length || !openedDesk || !adminCode || readingImages || queuedRequests.has(openedDesk)) return;
+  const batch = [...files];
+  const totalBytes = batch.reduce((sum, file) => sum + file.size, 0) +
+    attachedImages.reduce((sum, { file }) => sum + file.size, 0);
+  if (batch.some((file) => !IMAGE_TYPES.includes(file.type) || !file.size) ||
+      attachedImages.length + batch.length > MAX_IMAGES || totalBytes > MAX_IMAGE_BYTES) {
+    deskStatus(elements.deskSendStatus, IMAGE_LIMIT_TEXT, true);
+    return;
+  }
+  const generation = deskGeneration;
+  readingImages = true;
+  deskStatus(elements.deskSendStatus, "Reading images…");
+  drawDeskControls();
+  try {
+    const images = await Promise.all(batch.map(readImage));
+    if (generation !== deskGeneration) return;
+    attachedImages.push(...images);
+    deskStatus(elements.deskSendStatus, "");
+    drawDeskImages();
+  } catch {
+    if (generation === deskGeneration) deskStatus(elements.deskSendStatus, "Couldn’t read the selected images.", true);
+  } finally {
+    if (generation === deskGeneration) {
+      readingImages = false;
+      drawDeskControls();
+    }
+  }
+}
+
+elements.deskImageInput.accept = IMAGE_TYPES.join(",");
+elements.deskAttach.addEventListener("click", () => elements.deskImageInput.click());
+elements.deskImageInput.addEventListener("change", () => {
+  void addDeskImages(elements.deskImageInput.files);
+  elements.deskImageInput.value = "";
+});
+
+elements.desk.addEventListener("dragover", (event) => {
+  if (!event.dataTransfer.types.includes("Files")) return;
+  event.preventDefault();
+  event.dataTransfer.dropEffect = adminCode ? "copy" : "none";
+  if (adminCode) elements.deskForm.classList.add("is-drop-target");
+});
+elements.desk.addEventListener("dragleave", (event) => {
+  if (!elements.desk.contains(event.relatedTarget)) elements.deskForm.classList.remove("is-drop-target");
+});
+elements.desk.addEventListener("drop", (event) => {
+  if (!event.dataTransfer.types.includes("Files")) return;
+  event.preventDefault();
+  elements.deskForm.classList.remove("is-drop-target");
+  void addDeskImages(event.dataTransfer.files);
+});
+elements.deskForm.addEventListener("paste", (event) => {
+  const files = Array.from(event.clipboardData?.files ?? []).filter((file) => file.type.startsWith("image/"));
+  if (!files.length) return;
+  event.preventDefault();
+  void addDeskImages(files);
+});
+
 elements.deskForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   const chat = openedDesk;
   const generation = deskGeneration;
   const prompt = elements.deskPrompt.value.trim();
-  if (!chat || !adminCode || queuedRequests.has(chat)) return;
-  if (!prompt) {
-    deskStatus(elements.deskSendStatus, "Write a message to Codex.", true);
+  const images = attachedImages.map(({ url }) => url);
+  if (!chat || !adminCode || readingImages || queuedRequests.has(chat)) return;
+  if (!prompt && !images.length) {
+    deskStatus(elements.deskSendStatus, "Write a message or attach an image.", true);
     elements.deskPrompt.focus();
     return;
   }
@@ -447,10 +596,11 @@ elements.deskForm.addEventListener("submit", async (event) => {
     await request(chatUrl(chat), {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: "Bearer " + adminCode },
-      body: JSON.stringify({ prompt }),
+      body: JSON.stringify({ prompt, images }),
     });
     if (generation === deskGeneration) {
       if (elements.deskPrompt.value.trim() === prompt) elements.deskPrompt.value = "";
+      resetDeskImages();
       deskStatus(elements.deskSendStatus, "");
     }
   } catch (error) {
@@ -470,6 +620,7 @@ elements.desk.addEventListener("close", () => {
   resetDeskFeed();
   elements.deskMessages.replaceChildren();
   elements.deskForm.reset();
+  resetDeskImages();
 });
 
 function floorOptions(selected) {
