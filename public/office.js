@@ -15,6 +15,14 @@ const elements = {
   deskDetail: document.querySelector("#desk-detail"),
   deskSession: document.querySelector("#desk-session"),
   deskFeedStatus: document.querySelector("#desk-feed-status"),
+  deskActivity: document.querySelector("#desk-activity"),
+  deskWorkStatus: document.querySelector("#desk-work-status"),
+  deskWorkLabel: document.querySelector("#desk-work-label"),
+  deskQueueCount: document.querySelector("#desk-queue-count"),
+  deskWorkDetail: document.querySelector("#desk-work-detail"),
+  deskConnection: document.querySelector("#desk-connection"),
+  deskEvents: document.querySelector("#desk-events"),
+  deskEventList: document.querySelector("#desk-event-list"),
   deskMessages: document.querySelector("#desk-messages"),
   deskUnlock: document.querySelector("#desk-unlock"),
   deskForm: document.querySelector("#desk-prompt-form"),
@@ -28,6 +36,29 @@ const elements = {
 
 const statusLabels = { working: "Working", idle: "Idle", unknown: "State unknown", saved: "Saved" };
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+const activityTime = new Intl.DateTimeFormat(undefined, { timeStyle: "medium" });
+const activityLabels = {
+  ready: "Ready for a message",
+  queued: "Waiting for Codex",
+  started: "Turn started",
+  thinking: "Thinking",
+  command: "Running a command",
+  commandDone: "Command finished",
+  commandFailed: "Command failed",
+  edit: "Editing files",
+  editDone: "File changes finished",
+  editFailed: "File change failed",
+  tool: "Using tools",
+  toolDone: "Tool finished",
+  toolFailed: "Tool failed",
+  input: "Waiting for input",
+  inputReceived: "Input request finished",
+  reply: "Reply saved",
+  complete: "Turn complete",
+  interrupted: "Turn interrupted",
+  unknown: "State unknown",
+};
+const ACTIVE_STATES = new Set(["thinking", "command", "edit", "tool", "input"]);
 const DESK_LIMIT = 6;
 const expandedRooms = new Set();
 let office;
@@ -37,8 +68,9 @@ let adminCode = "";
 let managedProject;
 let openedDesk;
 let deskGeneration = 0;
-let transcriptRequest;
-let transcriptSignature = "";
+let deskFeed;
+let displayedMessages;
+let displayedEvents = "";
 let unlockFromDesk = false;
 const queuedRequests = new Set();
 let draggedRoom;
@@ -224,7 +256,7 @@ function drawDeskDetails() {
 function openDesk(id) {
   openedDesk = id;
   deskGeneration++;
-  transcriptSignature = "";
+  resetDeskFeed();
   elements.deskSession.open = false;
   elements.deskForm.reset();
   elements.deskMessages.replaceChildren();
@@ -233,16 +265,17 @@ function openDesk(id) {
   drawDeskDetails();
   drawDeskControls();
   elements.desk.showModal();
-  void refreshDeskChat();
+  void watchDeskChat();
 }
 
 function deskStatus(element, text, isError = false) {
-  element.textContent = text;
+  if (element.textContent !== text) element.textContent = text;
   element.classList.toggle("is-error", isError);
 }
 
 function drawDeskControls() {
   elements.deskUnlock.hidden = Boolean(adminCode);
+  elements.deskActivity.hidden = !adminCode;
   elements.deskForm.hidden = !adminCode;
   elements.deskMessages.hidden = !adminCode;
   elements.deskSend.disabled = queuedRequests.has(openedDesk);
@@ -254,12 +287,14 @@ function chatUrl(threadId) {
 }
 
 function drawTranscript(messages) {
-  const signature = JSON.stringify(messages);
-  if (signature === transcriptSignature) return;
   const pane = elements.deskMessages;
-  const atEnd = !transcriptSignature || pane.scrollHeight - pane.clientHeight - pane.scrollTop < 30;
-  transcriptSignature = signature;
-  pane.replaceChildren();
+  const previous = displayedMessages;
+  const sameStart = previous?.every((message, index) =>
+    message.role === messages[index]?.role && message.text === messages[index].text);
+  if (sameStart && previous.length === messages.length) return;
+  const atEnd = !previous || pane.scrollHeight - pane.clientHeight - pane.scrollTop < 30;
+  displayedMessages = messages;
+  if (!sameStart || !previous.length) pane.replaceChildren();
   if (!messages.length) {
     const empty = document.createElement("p");
     empty.className = "chat-status";
@@ -267,43 +302,130 @@ function drawTranscript(messages) {
     pane.append(empty);
     return;
   }
-  for (const message of messages) {
+  for (const message of messages.slice(sameStart ? previous.length : 0)) {
     const bubble = document.createElement("article");
     const author = document.createElement("strong");
-    const content = document.createElement("p");
+    const content = document.createElement("div");
     bubble.className = message.role === "user" ? "chat-bubble user" : "chat-bubble";
     author.textContent = message.role === "user" ? "You" : "Codex";
-    content.textContent = message.text;
+    author.className = "chat-author";
+    content.className = "chat-content";
+    if (message.role === "assistant" && typeof message.html === "string") {
+      // The local server renders Markdown with raw HTML and unsafe link schemes disabled.
+      content.innerHTML = message.html;
+    } else {
+      content.textContent = message.text;
+      content.classList.add("chat-plain");
+    }
     bubble.append(author, content);
     pane.append(bubble);
   }
   if (atEnd) pane.scrollTop = pane.scrollHeight;
 }
 
+function drawActivity(activity, queue) {
+  const waiting = queue?.pending > 0 && !ACTIVE_STATES.has(activity.state);
+  const state = waiting ? "queued" : activity.state;
+  elements.deskWorkStatus.hidden = false;
+  elements.deskWorkStatus.dataset.state = state;
+  deskStatus(elements.deskWorkLabel, activityLabels[state]);
+
+  const badge = elements.deskQueueCount;
+  badge.hidden = !queue?.pending;
+  deskStatus(badge, queue?.pending ? queue.pending + " queued" : "");
+  badge.title = queue?.oldestAt ? "Oldest queued prompt since " + dateFormat.format(queue.oldestAt) : "";
+  const hint = waiting ? "Open this chat in Codex to pick up queued prompts."
+    : state === "input" ? "Respond to the request in Codex."
+    : state === "unknown" ? "No recent activity has been saved for this turn."
+    : queue === null ? "Queue status is temporarily unavailable." : "";
+  deskStatus(elements.deskWorkDetail, hint);
+
+  const signature = JSON.stringify(activity.events);
+  if (displayedEvents === signature) return;
+  displayedEvents = signature;
+  elements.deskEvents.hidden = !activity.events.length;
+  elements.deskEventList.replaceChildren(...activity.events.map(({ kind, at }) => {
+    const item = document.createElement("li");
+    const label = document.createElement("span");
+    label.textContent = activityLabels[kind];
+    item.append(label);
+    if (at !== null) {
+      const timestamp = document.createElement("time");
+      timestamp.dateTime = new Date(at).toISOString();
+      timestamp.textContent = activityTime.format(at);
+      timestamp.title = dateFormat.format(at);
+      item.append(timestamp);
+    }
+    return item;
+  }));
+}
+
+function deskConnection(state) {
+  elements.deskConnection.dataset.state = state;
+  deskStatus(elements.deskConnection, {
+    connecting: "Connecting…", live: "Live", reconnecting: "Reconnecting…", offline: "Unavailable",
+  }[state]);
+}
+
+function resetDeskFeed() {
+  deskFeed?.abort();
+  deskFeed = undefined;
+  displayedMessages = undefined;
+  displayedEvents = "";
+  elements.deskWorkStatus.hidden = true;
+  elements.deskEvents.hidden = true;
+  elements.deskEvents.open = false;
+  elements.deskEventList.replaceChildren();
+  deskStatus(elements.deskWorkDetail, "");
+}
+
 function expireOfficeAccess() {
   adminCode = "";
-  transcriptSignature = "";
+  resetDeskFeed();
   elements.deskMessages.replaceChildren();
   drawOffice();
   drawDeskControls();
 }
 
-async function refreshDeskChat() {
-  if (!openedDesk || !elements.desk.open || !adminCode) return;
-  const generation = deskGeneration;
-  if (transcriptRequest === generation) return;
-  transcriptRequest = generation;
-  try {
-    const { messages } = await request(chatUrl(openedDesk), { headers: { Authorization: "Bearer " + adminCode } });
-    if (generation !== deskGeneration) return;
-    drawTranscript(messages);
+async function watchDeskChat() {
+  if (!openedDesk || !elements.desk.open || !adminCode || deskFeed) return;
+  deskFeed = new AbortController();
+  const { signal } = deskFeed;
+  const url = chatUrl(openedDesk) + "?watch=1";
+  deskConnection("connecting");
+  while (!signal.aborted) {
+    try {
+      const response = await fetch(url, { signal, headers: { Authorization: "Bearer " + adminCode } });
+      if (signal.aborted) return;
+      if (response.status === 401) return expireOfficeAccess();
+      if (response.status === 404) {
+        deskConnection("offline");
+        deskStatus(elements.deskFeedStatus, "This chat is no longer in the local session folder.", true);
+        return;
+      }
+      if (!response.ok) throw new Error("Could not connect to the desk.");
+
+      let buffer = "";
+      for await (const chunk of response.body.pipeThrough(new TextDecoderStream())) {
+        if (signal.aborted) return;
+        const lines = (buffer + chunk).split("\n");
+        buffer = lines.pop();
+        for (const line of lines) {
+          const snapshot = JSON.parse(line);
+          if (!snapshot.messages) continue; // Heartbeat
+          drawTranscript(snapshot.messages);
+          drawActivity(snapshot.activity, snapshot.queue);
+          deskConnection("live");
+          deskStatus(elements.deskFeedStatus, "");
+        }
+      }
+    } catch {
+      // Keep the last saved messages visible during a temporary disconnect.
+    }
+    if (signal.aborted) return;
+    deskConnection("reconnecting");
     deskStatus(elements.deskFeedStatus, "");
-  } catch (error) {
-    if (generation !== deskGeneration) return;
-    if (error.status === 401) expireOfficeAccess();
-    else deskStatus(elements.deskFeedStatus, error.message, true);
-  } finally {
-    if (transcriptRequest === generation) transcriptRequest = undefined;
+    await new Promise((resolve) => setTimeout(resolve, 1200));
   }
 }
 
@@ -329,8 +451,7 @@ elements.deskForm.addEventListener("submit", async (event) => {
     });
     if (generation === deskGeneration) {
       if (elements.deskPrompt.value.trim() === prompt) elements.deskPrompt.value = "";
-      deskStatus(elements.deskSendStatus, "Queued. Open the chat in Codex if it’s closed.");
-      void refreshDeskChat();
+      deskStatus(elements.deskSendStatus, "");
     }
   } catch (error) {
     if (generation === deskGeneration) {
@@ -346,6 +467,7 @@ elements.deskForm.addEventListener("submit", async (event) => {
 elements.desk.addEventListener("close", () => {
   deskGeneration++;
   openedDesk = undefined;
+  resetDeskFeed();
   elements.deskMessages.replaceChildren();
   elements.deskForm.reset();
 });
@@ -532,7 +654,7 @@ elements.managerContent.addEventListener("submit", async (event) => {
         elements.manager.close();
         drawDeskControls();
         deskStatus(elements.deskFeedStatus, "Loading recent messages…");
-        void refreshDeskChat();
+        void watchDeskChat();
         elements.deskPrompt.focus();
       } else {
         drawManager();
@@ -601,4 +723,3 @@ elements.floorNav.addEventListener("drop", async (event) => {
 
 await refreshOffice();
 setInterval(refreshOffice, 5000);
-setInterval(refreshDeskChat, 2000);

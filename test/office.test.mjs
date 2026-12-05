@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { appendFile, mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { createCodexSource } from "../server/codex-sessions.mjs";
 import { createHub } from "../server/server.mjs";
@@ -161,7 +162,7 @@ test("desk chat reads saved messages and queues a prompt for the same authorized
   const before = await (await fetch(url, { headers: authorization })).json();
   assert.deepEqual(before.messages, [
     { role: "user", text: "What is the release status?" },
-    { role: "assistant", text: "The build passed." },
+    { role: "assistant", text: "The build passed.", html: "<p>The build passed.</p>\n" },
   ]);
   const send = (prompt, headers = {}) => fetch(url, {
     method: "POST",
@@ -182,6 +183,105 @@ test("desk chat reads saved messages and queues a prompt for the same authorized
   const after = await (await fetch(url, { headers: authorization })).json();
   assert.deepEqual(after.messages.slice(-2), [
     { role: "user", text: prompt },
-    { role: "assistant", text: "The artifact is ready." },
+    { role: "assistant", text: "The artifact is ready.", html: "<p>The artifact is ready.</p>\n" },
   ]);
+});
+
+test("desk feed reports queue, thinking, tool activity, and formatted replies on the same connection", { timeout: 12000 }, async (t) => {
+  const root = await fixtureDirectory(t);
+  const codexHome = join(root, "codex");
+  const chat = await writeChat(codexHome, join(root, "project"));
+  const database = new DatabaseSync(join(codexHome, "queue_1.sqlite"));
+  const queuedAt = Date.now();
+  database.exec("CREATE TABLE queued_items(thread_id TEXT, created_at_ms INTEGER, payload_json TEXT)");
+  const enqueue = database.prepare("INSERT INTO queued_items VALUES (?, ?, ?)");
+  enqueue.run(chat.id, queuedAt, "private queue body");
+  enqueue.run(randomUUID(), queuedAt, "another chat's prompt");
+  database.close();
+
+  const { server, adminToken } = createHub({ codexHome, queueHome: codexHome, dataDir: join(root, "layout") });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  t.after(() => new Promise((done) => server.close(done)));
+  const url = "http://127.0.0.1:" + server.address().port + "/api/chats/" + chat.id + "?watch=1";
+  assert.equal((await fetch(url)).status, 401);
+  const connection = new AbortController();
+  const response = await fetch(url, {
+    headers: { Authorization: "Bearer " + adminToken },
+    signal: AbortSignal.any([connection.signal, AbortSignal.timeout(8000)]),
+  });
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("content-type"), /^application\/x-ndjson/);
+
+  const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+  async function nextSnapshot(predicate) {
+    while (true) {
+      const newline = buffer.indexOf("\n");
+      if (newline !== -1) {
+        const snapshot = JSON.parse(buffer.slice(0, newline));
+        buffer = buffer.slice(newline + 1);
+        if (snapshot.activity && predicate(snapshot)) return snapshot;
+      } else {
+        const { value, done } = await reader.read();
+        assert.equal(done, false, "feed ended before the expected state");
+        buffer += value;
+      }
+    }
+  }
+
+  const turnId = randomUUID();
+  const append = (...records) => appendFile(chat.file, records.map((record) =>
+    JSON.stringify({ timestamp: new Date().toISOString(), ...record })).join("\n") + "\n");
+  const event = (type, extra = {}) => ({ type: "event_msg", payload: { type, turn_id: turnId, ...extra } });
+  const item = (type, extra = {}) => ({ type: "response_item", payload: { type, ...extra } });
+
+  try {
+    const initial = await nextSnapshot(() => true);
+    assert.equal(initial.activity.state, "ready");
+    assert.deepEqual(initial.queue, { pending: 1, oldestAt: queuedAt });
+    assert.doesNotMatch(JSON.stringify(initial), /private queue body/);
+
+    const queueWriter = new DatabaseSync(join(codexHome, "queue_1.sqlite"));
+    try {
+      queueWriter.prepare("DELETE FROM queued_items WHERE thread_id = ?").run(chat.id);
+    } finally {
+      queueWriter.close();
+    }
+    await append(event("task_started"));
+    const thinking = await nextSnapshot(({ activity, queue }) => activity.state === "thinking" && queue.pending === 0);
+    assert.equal(thinking.activity.events.at(-1).kind, "started");
+
+    await append(item("function_call", { call_id: "call-1", name: "exec_command", arguments: "private tool arguments" }));
+    const tools = await nextSnapshot(({ activity }) => activity.state === "command");
+    assert.doesNotMatch(JSON.stringify(tools), /private tool arguments/);
+
+    const markdown = [
+      "## Summary", "**All done.**", "- One item", "```js\nconst count = 2;\n```",
+      "| Job | Result |\n| --- | --- |\n| Build | Pass |",
+      "<b>literal tag</b> [unsafe](javascript:void(0))",
+      "[Docs](https://example.com/guide) ![Diagram](https://example.com/diagram.png)",
+    ].join("\n\n");
+    await append(
+      item("function_call_output", { call_id: "call-1", output: "private tool output" }),
+      item("reasoning", { summary: ["private reasoning content"] }),
+      item("message", { role: "assistant", phase: "final_answer", content: [{ type: "output_text", text: markdown }] }),
+      event("task_complete"),
+    );
+    const completed = await nextSnapshot(({ activity }) => activity.state === "reply");
+    assert.deepEqual(completed.activity.events.map(({ kind }) => kind), ["started", "command", "commandDone", "reply"]);
+    assert.doesNotMatch(JSON.stringify(completed), /private tool output|private reasoning content/);
+    assert.equal(completed.queue.pending, 0);
+    const [{ html }] = completed.messages;
+    assert.match(html, /<h2>Summary<\/h2>/);
+    assert.match(html, /<strong>All done\.<\/strong>/);
+    assert.match(html, /<li>One item<\/li>/);
+    assert.match(html, /<pre><code class="language-js">/);
+    assert.match(html, /<table>/);
+    assert.match(html, /&lt;b&gt;literal tag&lt;\/b&gt;/);
+    assert.match(html, /<a href="https:\/\/example\.com\/guide" target="_blank" rel="noopener noreferrer">/);
+    assert.doesNotMatch(html, /href="javascript:|<img\b|<b>/);
+  } finally {
+    connection.abort();
+    await reader.cancel().catch(() => {});
+  }
 });

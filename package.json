@@ -5,10 +5,13 @@
   "type": "module",
   "description": "A local office for your Codex chats.",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.12"
   },
   "scripts": {
-    "start": "node server/server.mjs",
-    "test": "node --test"
+    "start": "node --experimental-sqlite server/server.mjs",
+    "test": "node --experimental-sqlite --test"
+  },
+  "dependencies": {
+    "markdown-it": "15.0.3"
   }
 }
