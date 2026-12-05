@@ -19,11 +19,13 @@ Use the floor navigator or search to find a chat. Click its desk, or focus it an
 
 Open a desk and unlock office management to send a follow-up and see saved Codex messages. Assistant replies appear automatically with Markdown formatting. The activity panel shows when a turn starts, tools run, or a reply is saved. Expand **Recent activity** to see the last recorded events.
 
-The composer shows the project room and chat name. Saved messages display their timestamps in the browser’s local time. Use **Attach images**, drag files onto the desk chat, or paste a screenshot into the composer. You can submit up to four PNG, JPEG, or WebP images with 8 MB total per message. Codex queues them with the optional text on the same chat.
+The composer shows the project room and chat name. Saved messages display their timestamps in the browser’s local time. Use **Attach files**, drop files onto a desk chat, or paste an image into the composer. Each message supports up to four files and 16 MB total. PNG, JPEG, and WebP images can total up to 8 MB. MP3, WAV, M4A, OGG, and WebM audio go to Codex as media inputs. Other files are saved under the hub’s data directory in `attachments/` and referenced by path so Codex can read them.
+
+While Codex works, the left side of the transcript shows its current activity. Click outside the chat to close it. Switch to **Done** to open chats with newly completed replies. The tab counts each chat once. The hub plays a short sound on completion after you interact with the page. Use **Sound off** to mute it and **Clear list** to start the count over.
 
 The hub uses the Codex CLI’s `queue` command to submit prompts to the same chat ID. The **Waiting for Codex** status shows how many prompts are waiting to be picked up. Open the original chat in Codex if it needs to resume.
 
-Use a Codex CLI that supports `codex queue`. Image messages use the App Server’s `thread/queue/add` method. On Windows, set `AGENT_HUB_CODEX_BIN` to a compatible `codex.exe` if the hub can’t find it on your path.
+Use a Codex CLI that supports `codex queue`. Media messages use the App Server’s `thread/queue/add` method. On Windows, set `AGENT_HUB_CODEX_BIN` to a compatible `codex.exe` if the hub can’t find it on your path.
 
 ### Manage the office
 

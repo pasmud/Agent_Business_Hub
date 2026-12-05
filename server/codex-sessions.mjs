@@ -126,22 +126,31 @@ async function readRollout(path, previous) {
     if (start > 0) lines.shift();
 
     let phase = previous?.phase ?? "saved";
-    for (let index = lines.length - 1; index >= 0; index--) {
-      const line = lines[index];
-      if (!/"(?:task_started|task_complete|turn_started|turn_completed|turn_aborted)"/.test(line)) continue;
+    let replyCompletedAt = previous?.replyCompletedAt;
+    let finalSaved = false;
+    for (const line of lines) {
+      if (!/"(?:task_started|task_complete|turn_started|turn_completed|turn_aborted|final_answer)"/.test(line)) continue;
       const record = parseRecord(line);
+      if (record?.type === "response_item" && record.payload?.type === "message" &&
+          record.payload.role === "assistant" && record.payload.phase === "final_answer") {
+        finalSaved = true;
+      }
       if (record?.type !== "event_msg") continue;
       if (["task_started", "turn_started"].includes(record.payload?.type)) {
         phase = "working";
-        break;
+        finalSaved = false;
       }
       if (["task_complete", "turn_completed", "turn_aborted"].includes(record.payload?.type)) {
         phase = "idle";
-        break;
+        if (record.payload.type !== "turn_aborted" && (finalSaved || record.payload.last_agent_message)) {
+          const time = Date.parse(record.timestamp);
+          if (Number.isFinite(time)) replyCompletedAt = Math.max(time, replyCompletedAt ?? 0);
+        }
+        finalSaved = false;
       }
     }
 
-    return { meta, id: id.toLowerCase(), phase, path, mtimeMs: stats.mtimeMs, size: stats.size };
+    return { meta, id: id.toLowerCase(), phase, replyCompletedAt, path, mtimeMs: stats.mtimeMs, size: stats.size };
   } catch (error) {
     if (["ENOENT", "EACCES", "EPERM", "EBUSY"].includes(error.code)) return null;
     throw error;
@@ -214,7 +223,7 @@ export function createCodexSource(codexHome, { cacheMs = 4000, now = Date.now } 
 
     const projects = new Map();
     const observedAt = now();
-    for (const { id, meta, mtimeMs, phase } of discovered.values()) {
+    for (const { id, meta, mtimeMs, phase, replyCompletedAt } of discovered.values()) {
       const style = pathStyle(meta.cwd);
       const cwd = style.normalize(meta.cwd);
       const workspace = recordedRoot(cwd, meta.workspaceRoots);
@@ -232,6 +241,7 @@ export function createCodexSource(codexHome, { cacheMs = 4000, now = Date.now } 
         title: indexed?.title ?? "Untitled chat " + id.slice(-6),
         cwd,
         status: phase === "working" && observedAt - mtimeMs > STALE_AFTER_MS ? "unknown" : phase,
+        replyCompletedAt,
         updatedAt: new Date(Math.max(mtimeMs, indexed?.updatedAt ?? 0)).toISOString(),
       });
     }
