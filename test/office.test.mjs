@@ -6,6 +6,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
 import { createCodexSource } from "../server/codex-sessions.mjs";
+import { createSavedChatReader } from "../server/codex-chat.mjs";
 import { createHub } from "../server/server.mjs";
 
 async function fixtureDirectory(t) {
@@ -229,7 +230,7 @@ test("desk chat reads saved messages and queues a prompt for the same authorized
 
   assert.equal((await fetch(url)).status, 401);
   const before = await (await fetch(url, { headers: authorization })).json();
-  assert.deepEqual(before.messages, [
+  assert.deepEqual(before.messages.map(({ id, ...message }) => message), [
     { role: "user", text: "What is the release status?" },
     { role: "assistant", text: "The build passed.", html: "<p>The build passed.</p>\n" },
   ]);
@@ -250,10 +251,26 @@ test("desk chat reads saved messages and queues a prompt for the same authorized
   assert.deepEqual(await result.json(), { status: "queued" });
   assert.deepEqual(queued, [{ codexHome, threadId: chat.id, prompt }]);
   const after = await (await fetch(url, { headers: authorization })).json();
-  assert.deepEqual(after.messages.slice(-2), [
+  assert.deepEqual(after.messages.slice(0, 2).map(({ id }) => id), before.messages.map(({ id }) => id));
+  assert.deepEqual(after.messages.slice(-2).map(({ id, ...message }) => message), [
     { role: "user", text: prompt },
     { role: "assistant", text: "The artifact is ready.", html: "<p>The artifact is ready.</p>\n" },
   ]);
+});
+
+test("chat message IDs survive the recent-history limit", async (t) => {
+  const root = await fixtureDirectory(t);
+  const chat = await writeChat(join(root, "codex"), join(root, "project"));
+  const record = (number) => JSON.stringify({ type: "event_msg", payload: { type: "user_message", message: "✓ " + number } }) + "\n";
+  await appendFile(chat.file, Array.from({ length: 40 }, (_, index) => record(index)).join(""));
+  const readChat = createSavedChatReader(chat.file);
+  const before = (await readChat()).messages;
+  await appendFile(chat.file, record(40));
+  const after = (await readChat()).messages;
+  assert.equal(before.length, 40);
+  assert.equal(after.length, 40);
+  assert.deepEqual(after.slice(0, -1), before.slice(1));
+  assert.ok(Number.isSafeInteger(after.at(-1).id) && after.at(-1).id > before.at(-1).id);
 });
 
 test("desk feed reports queue, thinking, tool activity, and formatted replies on the same connection", { timeout: 12000 }, async (t) => {
@@ -405,7 +422,7 @@ test("desk chat queues image-only prompts and shows saved images with the record
   ];
   await appendFile(chat.file, records.map((record) => JSON.stringify(record)).join("\n") + "\n");
   const { messages } = await (await fetch(url, { headers: authorization })).json();
-  assert.deepEqual(messages, [
+  assert.deepEqual(messages.map(({ id, ...message }) => message), [
     { role: "user", text: "", sentAt: Date.parse(userTime), images: [png] },
     { role: "assistant", text: "I can see the image.", sentAt: Date.parse(replyTime), html: "<p>I can see the image.</p>\n" },
   ]);

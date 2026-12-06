@@ -146,6 +146,8 @@ export function DeskWindow({
   const { messages = [], activity, queue } = (token && feed) || {};
   const state = queue?.pending > 0 && !working.has(activity?.state) && activity?.state !== "input"
     ? "queued" : activity?.state;
+  const typing = connection === "Live" && working.has(state);
+  const motionKey = feed ? (messages.at(-1)?.id ?? "") + ":" + typing : undefined;
   const busy = reading || starting;
   const editingQueue = edit?.kind === "queued";
   const update = (changes) => changeDraft(chat.id, (draft) => ({ ...draft, ...changes }));
@@ -256,13 +258,13 @@ export function DeskWindow({
           onEdit={(item) => beginEdit("queued", item.text, { id: item.id, attachments: Boolean(item.files.length || item.mediaCount) })}
           onWithdraw={(id) => { if (readDraft(chat.id).edit?.id === id && !readDraft(chat.id).sending) cancelEdit(); }} />
         {error && <p role="alert" className="inline-error">{error}</p>}
-        <ChatThread className="desk-history" hasOlder={false} aria-label="Recent messages">
-          {messages.map((message, index) => <DeskMessage key={message.role + "-" + (message.sentAt ?? index) + "-" + index}
+        <ChatThread className="desk-history" hasOlder={false} motionKey={motionKey} aria-label="Recent messages">
+          {messages.map((message, index) => <DeskMessage key={message.id}
             message={message} agentName={chat.title} grouped={index > 0 && messages[index - 1].role === message.role}
             editDisabled={busy || Boolean(edit)} onEdit={(text, hasMedia) => beginEdit("saved", text, { hasMedia })} />)}
           {!messages.length && <p className="history-empty">{feed ? "No recent saved messages." : "Loading recent messages…"}</p>}
-          {connection === "Live" && working.has(state) &&
-            <ChatMessage from="assistant" name={chat.title} className="working-message">
+          {typing &&
+            <ChatMessage from="assistant" name={chat.title} className="working-message" data-transient>
               <div className="typing-line">
                 <ChatTyping aria-label={chat.title + " · " + labels[state]} />
                 <span>{labels[state]}</span>
