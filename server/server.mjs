@@ -14,6 +14,7 @@ import { validImageUpload } from "./chat-images.mjs";
 import { createCodexControls } from "./codex-controls.mjs";
 import { createCodexRuntime } from "./codex-runtime.mjs";
 import { createLayoutStore, LayoutError } from "./layout.mjs";
+import { createWorkspaceStore } from "./workspaces.mjs";
 import { FILE_LIMIT_TEXT } from "../public/chat-attachments.js";
 import { IMAGE_LIMIT_TEXT } from "../public/chat-images.js";
 
@@ -24,6 +25,7 @@ const ASSET_TYPES = new Map([
 ]);
 const BUILT_ASSET = /^\/assets\/[a-z\d_-]+\.(js|css|woff2)$/i;
 const MAX_BODY_BYTES = 32768;
+const MAX_WORKSPACE_BODY_BYTES = 1024 * 1024;
 const MAX_PROMPT_BODY_BYTES = MAX_BODY_BYTES + MAX_PROMPT_JSON_BYTES;
 const MAX_CHAT_BODY_BYTES = MAX_PROMPT_BODY_BYTES + MAX_FILE_UPLOAD_LENGTH;
 const LOCAL_ADDRESS = "127.0.0.1";
@@ -119,6 +121,7 @@ export function createHub({
 } = {}) {
   const codex = createCodexSource(codexHome, { sqliteHome: queueHome });
   const layout = createLayoutStore(join(dataDir, "layout.json"));
+  const workspaces = createWorkspaceStore(join(dataDir, "workspaces.json"));
   const proof = hash(adminToken);
   const sessionKey = randomBytes(32);
   const queueing = new Set();
@@ -244,6 +247,13 @@ export function createHub({
         requireAdmin(request, origin);
         const [source, savedLayout] = await Promise.all([codex.list(), layout.read()]);
         return json(response, 200, { ...source, layout: savedLayout });
+      }
+
+      if (path === "/api/workspaces" && ["GET", "POST"].includes(request.method)) {
+        requireAdmin(request, origin);
+        if (request.method === "GET") return json(response, 200, await workspaces.read());
+        const { revision, workspaces: layouts } = await readBody(request, MAX_WORKSPACE_BODY_BYTES);
+        return json(response, 200, await workspaces.save(revision, layouts));
       }
 
       if (request.method === "POST" && path === "/api/layout") {

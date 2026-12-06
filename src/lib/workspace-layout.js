@@ -30,7 +30,8 @@ export function restoreTree(tree, ids) {
   const seen = new Set();
   const groups = new Set();
   const allowed = new Set(ids);
-  function restore(node) {
+  function restore(node, depth = 0) {
+    if (depth > 128) return null;
     if (typeof node === "string" && allowed.has(node) && !seen.has(node)) {
       seen.add(node);
       return node;
@@ -38,7 +39,7 @@ export function restoreTree(tree, ids) {
     if (!node || !Array.isArray(node.children) || !["horizontal", "vertical"].includes(node.axis) ||
         typeof node.id !== "string" || !/^[a-z0-9-]+$/i.test(node.id) || groups.has(node.id)) return null;
     groups.add(node.id);
-    return group(node.id, node.axis, node.children.map(restore).filter(Boolean));
+    return group(node.id, node.axis, node.children.map((child) => restore(child, depth + 1)).filter(Boolean));
   }
   const restored = restore(tree);
   return seen.size === allowed.size ? restored : null;
