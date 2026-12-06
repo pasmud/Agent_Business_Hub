@@ -104,12 +104,16 @@ async function readSavedChat(file, size) {
   const start = Math.max(0, size - TRANSCRIPT_TAIL_BYTES);
   const chunk = Buffer.alloc(size - start);
   const { bytesRead } = await file.read(chunk, 0, chunk.length, start);
-  const lines = chunk.toString("utf8", 0, bytesRead).split("\n");
-  if (start > 0) lines.shift();
+  const firstLine = start > 0 ? chunk.subarray(0, bytesRead).indexOf(0x0a) + 1 : 0;
+  const lines = start > 0 && firstLine === 0 ? [] : chunk.toString("utf8", firstLine, bytesRead).split("\n");
 
   const activity = createActivity();
   const messages = [];
+  let offset = start + firstLine;
   for (const line of lines) {
+    // Keep the same row identity as the transcript tail advances.
+    const id = offset;
+    offset += Buffer.byteLength(line) + 1;
     if (!/"(?:event_msg|response_item|turn_context)"/.test(line)) continue;
     let record;
     try {
@@ -136,14 +140,14 @@ async function readSavedChat(file, size) {
       previous.audioCount = Math.max(previous.audioCount, audioCount);
       if (images.length) previous.images = images.map((image, index) => image ?? previous.images[index] ?? null);
     } else {
-      messages.push({ role, text, sentAt, images, audioCount, sources: new Set([source]) });
+      messages.push({ id, role, text, sentAt, images, audioCount, sources: new Set([source]) });
       if (messages.length > RECENT_MESSAGES) messages.shift();
     }
   }
 
   let previewBudget = MAX_IMAGE_DATA_LENGTH;
-  const transcript = messages.reverse().map(({ role, text, sentAt, images, audioCount }) => {
-    const message = { role, text, sentAt };
+  const transcript = messages.reverse().map(({ id, role, text, sentAt, images, audioCount }) => {
+    const message = { id, role, text, sentAt };
     if (role === "assistant") message.html = markdown.render(text);
     if (audioCount) message.audioCount = audioCount;
     if (images.length) message.images = images.map((image) => {

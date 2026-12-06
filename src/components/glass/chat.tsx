@@ -6,6 +6,7 @@ import { cn } from "@/lib/glass-cn"
 import { ArrowDownIcon, ArrowUpIcon, RotateCwIcon, SquareIcon } from "lucide-react"
 
 import { Button } from "@/components/glass/button"
+import { ChatLogContent, isChatRow, reduceChatMotion } from "@/components/glass/chat-log-content"
 
 /**
  * A conversation in parts. It renders whatever you pass — local state, a socket,
@@ -47,6 +48,8 @@ type ChatThreadProps = React.ComponentProps<"div"> & {
   onLoadOlder?: () => void | Promise<void>
   /** Whether there is older history to load; `onLoadOlder` isn't called once false. */
   hasOlder?: boolean
+  /** Change this after a live append or typing update. Leave unset until the first transcript has loaded. */
+  motionKey?: string
 }
 
 /**
@@ -61,7 +64,7 @@ type ChatThreadProps = React.ComponentProps<"div"> & {
  * so partial text isn't read token by token; when it finishes, the whole message is
  * announced once through a visually hidden status region.
  */
-function ChatThread({ className, children, layout = "bubble", onLoadOlder, hasOlder = true, "aria-label": logLabel, ...props }: ChatThreadProps) {
+function ChatThread({ className, children, layout = "bubble", onLoadOlder, hasOlder = true, motionKey, "aria-label": logLabel, ...props }: ChatThreadProps) {
   const viewportRef = React.useRef<HTMLDivElement>(null)
   const contentRef = React.useRef<HTMLDivElement>(null)
   const stick = React.useRef(true)
@@ -91,7 +94,7 @@ function ChatThread({ className, children, layout = "bubble", onLoadOlder, hasOl
       if (!el) return
       stick.current = true
       setAtBottom(true)
-      el.scrollTo({ top: el.scrollHeight, behavior })
+      el.scrollTo({ top: el.scrollHeight, behavior: behavior === "smooth" && reduceChatMotion() ? "instant" : behavior })
     },
     [setAtBottom]
   )
@@ -112,7 +115,7 @@ function ChatThread({ className, children, layout = "bubble", onLoadOlder, hasOl
     const added = (records: MutationRecord[]) => {
       for (const r of records)
         for (const node of r.addedNodes) {
-          if (!(node instanceof HTMLElement) || node.dataset.slot !== "chat-message") continue
+          if (!isChatRow(node) || node.hasAttribute("data-transient")) continue
           if (node.dataset.from === "user" && anchor.current === null) scrollToBottom()
           else if (!stick.current && anchor.current === null) setUnread((n) => n + 1)
         }
@@ -167,15 +170,11 @@ function ChatThread({ className, children, layout = "bubble", onLoadOlder, hasOl
         onScroll={onScroll}
         className="glass-focus-inset min-h-0 flex-1 overflow-y-auto overscroll-contain [overflow-anchor:none] [scrollbar-width:thin]"
       >
-        <div
-          ref={contentRef}
-          data-slot="chat-thread-content"
-          className="flex min-h-full flex-col justify-end px-pad-sm pt-4 pb-[calc(var(--chat-thread-inset,0px)+1rem)]"
-        >
+        <ChatLogContent contentRef={contentRef} viewportRef={viewportRef} stick={stick} anchor={anchor} motionKey={motionKey}>
           <ChatLayoutContext.Provider value={layout}>
             <ChatAnnounceContext.Provider value={announce}>{children}</ChatAnnounceContext.Provider>
           </ChatLayoutContext.Provider>
-        </div>
+        </ChatLogContent>
       </div>
       <div data-slot="chat-thread-announcer" role="status" className="sr-only">
         {announcement}
