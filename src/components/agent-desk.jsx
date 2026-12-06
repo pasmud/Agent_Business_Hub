@@ -1,5 +1,8 @@
 import React, { memo, useId, useRef, useState } from "react";
-import { ArrowUp, AudioLines, ChevronLeft, ChevronRight, File, LockKeyhole, Mic, MicOff, PanelTop, Paperclip, Pencil, X } from "lucide-react";
+import {
+  ArrowUp, AudioLines, ChevronLeft, ChevronRight, File, LockKeyhole, Maximize2, Mic, MicOff, Minimize2,
+  PanelTop, Paperclip, Pencil, X,
+} from "lucide-react";
 import { Button } from "@/components/glass/button";
 import { Badge } from "@/components/glass/badge";
 import { ChatBubble, ChatMessage, ChatMeta, ChatThread, ChatTyping } from "@/components/glass/chat";
@@ -128,7 +131,9 @@ export function AgentDesk(props) {
   return <DeskWindow {...props} size={size} deskFeed={deskFeed} />;
 }
 
-export function DeskWindow({ chat, room, token, onClose, onUnlock, onUnauthorized, onDock, onBefore, onAfter, size, deskFeed }) {
+export function DeskWindow({
+  chat, room, token, onClose, onUnlock, onUnauthorized, onDock, onBefore, onAfter, size, deskFeed, maximized, onToggleMaximized,
+}) {
   const { feed, connection, error } = deskFeed;
   const composerId = useId();
   const picker = useRef(null);
@@ -331,15 +336,22 @@ export function DeskWindow({ chat, room, token, onClose, onUnlock, onUnauthorize
     {size.handles}
   </OfficeDialog>;
 
-  return <Card role="region" aria-label={chat.title + " chat"} material="solid" elevation="flat" size="sm" className="docked-desk" {...dragEvents}>
+  return <Card id={"dock-chat-" + chat.id} role="region" aria-label={chat.title + " chat"} tabIndex={maximized ? -1 : undefined}
+    data-maximized={maximized || undefined} material="solid" elevation="flat" size="sm" className="docked-desk" {...dragEvents}>
     <header className="dialog-heading">
       <div className="min-w-0"><p className="secondary-text">{room.roomName}</p><h2 title={chat.title}>{indicator}{chat.title}</h2></div>
       <div className="dialog-actions">
-        <Button type="button" variant="ghost" size="icon-xs" disabled={!onBefore} onClick={onBefore}
-          aria-label={"Move " + chat.title + " earlier"} title="Move earlier"><ChevronLeft /></Button>
-        <Button type="button" variant="ghost" size="icon-xs" disabled={!onAfter} onClick={onAfter}
-          aria-label={"Move " + chat.title + " later"} title="Move later"><ChevronRight /></Button>
-        <Button type="button" variant="ghost" size="icon-xs" onClick={onClose} aria-label={"Undock " + chat.title} title="Undock chat"><X /></Button>
+        {!maximized && <Button type="button" variant="ghost" size="icon-xs" disabled={!onBefore} onClick={onBefore}
+          aria-label={"Move " + chat.title + " earlier"} title="Move earlier"><ChevronLeft /></Button>}
+        {!maximized && <Button type="button" variant="ghost" size="icon-xs" disabled={!onAfter} onClick={onAfter}
+          aria-label={"Move " + chat.title + " later"} title="Move later"><ChevronRight /></Button>}
+        <Button type="button" variant={maximized ? "tinted" : "ghost"} size={maximized ? "sm" : "icon-xs"} onClick={onToggleMaximized}
+          aria-label={maximized ? undefined : "Maximize " + chat.title}
+          title={maximized ? "Restore workspace layout" : "Maximize chat"}>
+          {maximized ? <><Minimize2 aria-hidden /> Back to layout</> : <Maximize2 aria-hidden />}
+        </Button>
+        {!maximized && <Button type="button" variant="ghost" size="icon-xs" onClick={onClose}
+          aria-label={"Undock " + chat.title} title="Undock chat"><X /></Button>}
       </div>
     </header>
     {body}

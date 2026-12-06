@@ -33,6 +33,8 @@ Use a Codex CLI that supports `codex queue`. Media messages use the App Serverâ€
 
 Drag the edge of a desk window to resize it, or focus its resize handle and use the arrow keys. Select **Dock chat** to place it in a workspace. In **Workspaces**, create named layouts, add chats from any room, and arrange them side by side, stacked, or in a grid. Pane order and sizes are saved in the current browser.
 
+Select **Full screen** to hide the office navigation and give the grid room for more columns. Use the maximize button on an individual chat to work in it, then select **Back to layout** to see the workspace again.
+
 ### Manage the office
 
 Open **Manage office** and enter the admin code printed in the terminal. Create, rename, reorder, or remove empty floors. Use the project room controls or drag a room to a floor in the sidebar. New rooms start on the main floor, and room placement and names persist when you restart the hub.
