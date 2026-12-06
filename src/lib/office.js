@@ -38,7 +38,7 @@ export function officeRooms(office, tags = {}) {
   });
 }
 
-export function useOffice(token, onUnauthorized) {
+export function useOffice(onUnauthorized) {
   const [office, setOffice] = useState();
   const [connection, setConnection] = useState("connecting");
   const [saving, setSaving] = useState(false);
@@ -55,12 +55,15 @@ export function useOffice(token, onUnauthorized) {
       if (controller.signal.aborted) return;
       setOffice((previous) => JSON.stringify(previous) === JSON.stringify(next) ? previous : next);
       setConnection(next.available ? "ready" : "unavailable");
-    } catch {
-      if (!controller.signal.aborted) setConnection("offline");
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        if (error.status === 401) onUnauthorized();
+        else setConnection("offline");
+      }
     } finally {
       if (poll.current === controller) poll.current = null;
     }
-  }, []);
+  }, [onUnauthorized]);
 
   useEffect(() => {
     void refresh();
@@ -72,13 +75,13 @@ export function useOffice(token, onUnauthorized) {
   }, [refresh]);
 
   async function changeLayout(action) {
-    if (busy.current || !office || !token) return null;
+    if (busy.current || !office) return null;
     busy.current = true;
     poll.current?.abort();
     setSaving(true);
     let stale = false;
     try {
-      const { layout } = await api("/api/layout", { method: "POST", token, body: { revision: office.layout.revision, action } });
+      const { layout } = await api("/api/layout", { method: "POST", body: { revision: office.layout.revision, action } });
       setOffice((snapshot) => ({ ...snapshot, layout }));
       return layout;
     } catch (error) {

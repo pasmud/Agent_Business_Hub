@@ -175,7 +175,7 @@ function MovePaneDialog({ chat, workspace, workspaces, neighbors, onClose, onMov
   </OfficeDialog>;
 }
 
-export function Workspace({ rooms, state, screen, token, active, canViewReply, onReplyViewed, onTagChange, onUnlock, onUnauthorized }) {
+export function Workspace({ rooms, state, screen, active, canViewReply, onReplyViewed, onTagChange, onUnauthorized }) {
   const [modal, setModal] = useState(null);
   const [moving, setMoving] = useState(null);
   const [dragging, setDragging] = useState(null);
@@ -187,7 +187,7 @@ export function Workspace({ rooms, state, screen, token, active, canViewReply, o
   const allChats = useMemo(() => rooms.flatMap((room) => room.chats.map((chat) => ({ chat, room }))), [rooms]);
   const lookup = useMemo(() => new Map(allChats.map((entry) => [entry.chat.id, entry])), [allChats]);
   const opened = useMemo(() => workspace.chatIds.filter((id) => lookup.has(id)), [workspace.chatIds, lookup]);
-  const feed = useWorkspaceFeed(active ? opened : [], token, onUnauthorized);
+  const feed = useWorkspaceFeed(active ? opened : [], onUnauthorized);
 
   useEffect(() => {
     if (active) return;
@@ -248,7 +248,7 @@ export function Workspace({ rooms, state, screen, token, active, canViewReply, o
       onDragEnd: endDrag,
     } : undefined;
     return [id, entry
-      ? <DeskWindow chat={entry.chat} room={entry.room} token={token} deskFeed={feed(id)} onUnlock={onUnlock}
+      ? <DeskWindow chat={entry.chat} room={entry.room} deskFeed={feed(id)}
         onUnauthorized={onUnauthorized} onClose={() => state.undock(id)} onTagChange={onTagChange}
         canViewReply={canViewReply && !modal && !moving && (!focusedChat || id === focusedChat)} onReplyViewed={onReplyViewed}
         maximized={id === focusedChat} onToggleMaximized={() => setFocusedChat(id === focusedChat ? null : id)} moveHandle={dragHandle} />

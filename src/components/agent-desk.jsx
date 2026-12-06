@@ -1,6 +1,6 @@
 import React, { memo, useEffect, useId, useRef, useState } from "react";
 import {
-  ArrowUp, AudioLines, Clock3, File, GripVertical, LockKeyhole, Maximize2, Mic, MicOff, Minimize2,
+  ArrowUp, AudioLines, Clock3, File, GripVertical, Maximize2, Mic, MicOff, Minimize2,
   PanelTop, Paperclip, Pencil, Terminal, Wrench, X,
 } from "lucide-react";
 import { Button } from "@/components/glass/button";
@@ -160,12 +160,12 @@ function WorkingMessage({ title, state }) {
 
 export function AgentDesk(props) {
   const size = useDeskSize();
-  const deskFeed = useDeskFeed(props.chat.id, props.token, props.onUnauthorized);
+  const deskFeed = useDeskFeed(props.chat.id, props.onUnauthorized);
   return <DeskWindow {...props} size={size} deskFeed={deskFeed} />;
 }
 
 export function DeskWindow({
-  chat, room, token, onClose, onUnlock, onUnauthorized, onDock, moveHandle, size, deskFeed, maximized, onToggleMaximized,
+  chat, room, onClose, onUnauthorized, onDock, moveHandle, size, deskFeed, maximized, onToggleMaximized,
   canViewReply, onReplyViewed, onTagChange,
 }) {
   const { feed, connection, error } = deskFeed;
@@ -179,7 +179,7 @@ export function DeskWindow({
   const [drop, setDrop] = useState(false);
   const [notice, setNotice] = useState("");
   const [success, setSuccess] = useState("");
-  const { messages = [], activity, queue } = (token && feed) || {};
+  const { messages = [], activity, queue } = feed ?? {};
   const { completedAt, messageId } = activity?.completedReply ?? {};
   const viewing = canViewReply && Boolean(size || maximized || focused);
 
@@ -217,7 +217,7 @@ export function DeskWindow({
   const update = (changes) => changeDraft(chat.id, (draft) => ({ ...draft, ...changes }));
   const voice = useDictation((words) => {
     changeDraft(chat.id, (draft) => draft.sending ? draft : { ...draft, text: appendDictation(draft.text, words) });
-  }, setNotice, Boolean(token));
+  }, setNotice);
 
   function beginEdit(kind, text, options = {}) {
     const current = readDraft(chat.id);
@@ -234,7 +234,7 @@ export function DeskWindow({
 
   async function attach(selection) {
     const current = readDraft(chat.id);
-    if (!token || current.sending || current.reading || current.edit?.kind === "queued" || !selection.length) return;
+    if (current.sending || current.reading || current.edit?.kind === "queued" || !selection.length) return;
     const next = [...selection];
     const all = [...current.files.map(({ file }) => file), ...next];
     const bytes = all.reduce((total, file) => total + file.size, 0);
@@ -261,7 +261,7 @@ export function DeskWindow({
     event.preventDefault();
     const current = readDraft(chat.id);
     const hasAttachments = current.files.length || current.edit?.attachments;
-    if (!token || current.sending || current.reading || (!voice.listening && !current.text.trim() && !hasAttachments)) return;
+    if (current.sending || current.reading || (!voice.listening && !current.text.trim() && !hasAttachments)) return;
     if (current.text.trim().length > MAX_PROMPT_LENGTH) {
       setNotice(PROMPT_LIMIT_TEXT);
       return;
@@ -281,7 +281,7 @@ export function DeskWindow({
         setNotice(PROMPT_LIMIT_TEXT);
         return;
       }
-      await api(chatPath(chat.id) + (queuedEdit ? "/queue" : ""), { method: "POST", token, body: queuedEdit
+      await api(chatPath(chat.id) + (queuedEdit ? "/queue" : ""), { method: "POST", body: queuedEdit
         ? { type: "edit", id: current.edit.id, prompt: text }
         : { prompt: text, files: current.files.map(({ file, data }) => ({ name: file.name, data })) } });
       changeDraft(chat.id, (draft) => draft.edit
@@ -300,8 +300,8 @@ export function DeskWindow({
   function fileDrag(event) {
     if (!event.dataTransfer.types.includes("Files")) return;
     event.preventDefault();
-    event.dataTransfer.dropEffect = token && !busy ? "copy" : "none";
-    setDrop(Boolean(token && !busy));
+    event.dataTransfer.dropEffect = busy ? "none" : "copy";
+    setDrop(!busy);
   }
 
   const dragEvents = {
@@ -327,87 +327,80 @@ export function DeskWindow({
           <dt>Codex chat ID</dt><dd><code>{chat.id}</code></dd>
         </dl>
       </details>
-      {token ? <>
-        {error && <p role="alert" className="inline-error">{error}</p>}
-        <ChatThread className="desk-history" hasOlder={false} motionKey={motionKey} aria-label="Recent messages"
-          data-dictating={voice.listening || undefined} overlay={voice.listening && <DictationOrb voiceLevel={voice.voiceLevel} />}>
-          {messages.map((message, index) => <DeskMessage key={message.id}
-            message={message} agentName={chat.title} grouped={index > 0 && messages[index - 1].role === message.role}
-            bubbleRef={message.id === messageId ? replyBubble : undefined}
-            editDisabled={busy || Boolean(edit)} onEdit={(text, hasMedia) => beginEdit("saved", text, { hasMedia })} />)}
-          {!messages.length && !error && (feed
-            ? <p className="history-empty">No recent saved messages.</p>
-            : <div className="history-empty history-loading" role="status">
-              <Spinner aria-hidden className="size-5" />
-              <span>{connection === "Reconnecting…" ? "Reconnecting to chat…" : "Loading recent messages…"}</span>
-            </div>)}
-          {typing && <WorkingMessage title={chat.title} state={state} />}
-        </ChatThread>
-        <DeskControls id={chat.id} title={chat.title} activity={activity} queue={queue} queueRevision={queueRevision}
-          token={token} busy={busy || Boolean(edit)} onUnauthorized={onUnauthorized}
-          activityStatus={<Activity title={chat.title} activity={activity} queue={queue} connection={connection} state={state}
-            listening={voice.listening} notice={notice} success={success} />}
-          onEdit={(item) => beginEdit("queued", item.text, { id: item.id, attachments: Boolean(item.files.length || item.mediaCount) })}
-          onWithdraw={(id) => { if (readDraft(chat.id).edit?.id === id && !readDraft(chat.id).sending) cancelEdit(); }}>
-          <form className="desk-composer" data-drop={drop} onSubmit={send} onPaste={(event) => {
-            const pasted = event.clipboardData?.files;
-            if (!pasted?.length) return;
-            event.preventDefault();
-            void attach(pasted);
-          }}>
-            <label htmlFor={composerId}>Message to {room.roomName} | {chat.title}</label>
-            {edit && <div className="compose-edit">
-              <span>{editingQueue ? "Editing queued prompt" : "Revising a sent prompt"}</span>
-              <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={cancelEdit}>Cancel edit</Button>
-              {edit.hasMedia && <p>Attach any files you want to send with this revision.</p>}
-            </div>}
-            {!!files.length && <ul className="draft-files" aria-label="Attached files">
-              {files.map(({ id, file, preview }) => <li key={id} className="glass-subtle rounded-control">
-                {preview ? <img src={preview} alt="" /> : <File aria-hidden />}
-                <span title={file.name}>{file.name}</span>
-                <Button type="button" variant="ghost" size="icon-xs" disabled={busy} aria-label={"Remove " + file.name}
-                  onClick={() => update({ files: readDraft(chat.id).files.filter((attachment) => attachment.id !== id) })}><X /></Button>
-              </li>)}
-            </ul>}
-            <div className="composer-field">
-              <input ref={picker} type="file" multiple hidden onChange={(event) => {
-                void attach(event.target.files);
-                event.target.value = "";
+      {error && <p role="alert" className="inline-error">{error}</p>}
+      <ChatThread className="desk-history" hasOlder={false} motionKey={motionKey} aria-label="Recent messages"
+        data-dictating={voice.listening || undefined} overlay={voice.listening && <DictationOrb voiceLevel={voice.voiceLevel} />}>
+        {messages.map((message, index) => <DeskMessage key={message.id}
+          message={message} agentName={chat.title} grouped={index > 0 && messages[index - 1].role === message.role}
+          bubbleRef={message.id === messageId ? replyBubble : undefined}
+          editDisabled={busy || Boolean(edit)} onEdit={(text, hasMedia) => beginEdit("saved", text, { hasMedia })} />)}
+        {!messages.length && !error && (feed
+          ? <p className="history-empty">No recent saved messages.</p>
+          : <div className="history-empty history-loading" role="status">
+            <Spinner aria-hidden className="size-5" />
+            <span>{connection === "Reconnecting…" ? "Reconnecting to chat…" : "Loading recent messages…"}</span>
+          </div>)}
+        {typing && <WorkingMessage title={chat.title} state={state} />}
+      </ChatThread>
+      <DeskControls id={chat.id} title={chat.title} activity={activity} queue={queue} queueRevision={queueRevision}
+        busy={busy || Boolean(edit)} onUnauthorized={onUnauthorized}
+        activityStatus={<Activity title={chat.title} activity={activity} queue={queue} connection={connection} state={state}
+          listening={voice.listening} notice={notice} success={success} />}
+        onEdit={(item) => beginEdit("queued", item.text, { id: item.id, attachments: Boolean(item.files.length || item.mediaCount) })}
+        onWithdraw={(id) => { if (readDraft(chat.id).edit?.id === id && !readDraft(chat.id).sending) cancelEdit(); }}>
+        <form className="desk-composer" data-drop={drop} onSubmit={send} onPaste={(event) => {
+          const pasted = event.clipboardData?.files;
+          if (!pasted?.length) return;
+          event.preventDefault();
+          void attach(pasted);
+        }}>
+          <label htmlFor={composerId}>Message to {room.roomName} | {chat.title}</label>
+          {edit && <div className="compose-edit">
+            <span>{editingQueue ? "Editing queued prompt" : "Revising a sent prompt"}</span>
+            <Button type="button" variant="ghost" size="sm" disabled={busy} onClick={cancelEdit}>Cancel edit</Button>
+            {edit.hasMedia && <p>Attach any files you want to send with this revision.</p>}
+          </div>}
+          {!!files.length && <ul className="draft-files" aria-label="Attached files">
+            {files.map(({ id, file, preview }) => <li key={id} className="glass-subtle rounded-control">
+              {preview ? <img src={preview} alt="" /> : <File aria-hidden />}
+              <span title={file.name}>{file.name}</span>
+              <Button type="button" variant="ghost" size="icon-xs" disabled={busy} aria-label={"Remove " + file.name}
+                onClick={() => update({ files: readDraft(chat.id).files.filter((attachment) => attachment.id !== id) })}><X /></Button>
+            </li>)}
+          </ul>}
+          <div className="composer-field">
+            <input ref={picker} type="file" multiple hidden onChange={(event) => {
+              void attach(event.target.files);
+              event.target.value = "";
+            }} />
+            <Button type="button" variant="secondary" size="icon-sm" aria-label="Attach files" title="Attach files"
+              disabled={busy || editingQueue} onClick={() => picker.current.click()}><Paperclip /></Button>
+            <Textarea id={composerId} ref={textarea} rows={1} maxRows={4} placeholder="Message"
+              value={prompt} disabled={starting && Boolean(edit)} onChange={(event) => {
+                const text = event.target.value;
+                setSuccess("");
+                if (notice === PROMPT_LIMIT_TEXT && text.trim().length <= MAX_PROMPT_LENGTH) setNotice("");
+                update({ text });
+              }}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) {
+                  event.preventDefault();
+                  void send(event);
+                }
               }} />
-              <Button type="button" variant="secondary" size="icon-sm" aria-label="Attach files" title="Attach files"
-                disabled={busy || editingQueue} onClick={() => picker.current.click()}><Paperclip /></Button>
-              <Textarea id={composerId} ref={textarea} rows={1} maxRows={4} placeholder="Message"
-                value={prompt} disabled={starting && Boolean(edit)} onChange={(event) => {
-                  const text = event.target.value;
-                  setSuccess("");
-                  if (notice === PROMPT_LIMIT_TEXT && text.trim().length <= MAX_PROMPT_LENGTH) setNotice("");
-                  update({ text });
-                }}
-                onKeyDown={(event) => {
-                  if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) {
-                    event.preventDefault();
-                    void send(event);
-                  }
-                }} />
-              <Button type="button" size="icon-sm" variant={voice.listening ? "tinted" : "ghost"}
-                aria-label={voice.listening ? "Stop dictation" : "Dictate message"} aria-pressed={voice.listening}
-                title={voice.available ? (voice.listening ? "Stop dictation" : "Dictate with browser speech recognition") : "Dictation is unavailable in this browser"}
-                disabled={!voice.available || (busy && !voice.listening)}
-                onClick={() => { setNotice(""); setSuccess(""); voice.toggle(); }}>
-                {voice.listening ? <MicOff /> : <Mic />}
-              </Button>
-              <Button type="submit" size="icon-sm" aria-label={editingQueue ? "Update queued prompt" : edit ? "Send revised prompt" : "Send to " + chat.title}
-                title={editingQueue ? "Update queued prompt" : edit ? "Send revised prompt" : "Send message"} loading={starting}
-                disabled={busy || (!voice.listening && !prompt.trim() && !files.length && !edit?.attachments)}><ArrowUp /></Button>
-            </div>
-          </form>
-        </DeskControls>
-      </> : (
-        <div className="desk-locked">
-          <p className="secondary-text">Unlock to view the conversation and send a message.</p>
-          <Button type="button" onClick={onUnlock}><LockKeyhole /> Unlock desk chat</Button>
-        </div>
-      )}
+            <Button type="button" size="icon-sm" variant={voice.listening ? "tinted" : "ghost"}
+              aria-label={voice.listening ? "Stop dictation" : "Dictate message"} aria-pressed={voice.listening}
+              title={voice.available ? (voice.listening ? "Stop dictation" : "Dictate with browser speech recognition") : "Dictation is unavailable in this browser"}
+              disabled={!voice.available || (busy && !voice.listening)}
+              onClick={() => { setNotice(""); setSuccess(""); voice.toggle(); }}>
+              {voice.listening ? <MicOff /> : <Mic />}
+            </Button>
+            <Button type="submit" size="icon-sm" aria-label={editingQueue ? "Update queued prompt" : edit ? "Send revised prompt" : "Send to " + chat.title}
+              title={editingQueue ? "Update queued prompt" : edit ? "Send revised prompt" : "Send message"} loading={starting}
+              disabled={busy || (!voice.listening && !prompt.trim() && !files.length && !edit?.attachments)}><ArrowUp /></Button>
+          </div>
+        </form>
+      </DeskControls>
   </>;
 
   if (size) return <OfficeDialog title={chat.title} subtitle={room.roomName} onClose={onClose}

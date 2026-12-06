@@ -4,35 +4,35 @@ import { chatPath } from "@/lib/office";
 const connecting = "Connecting…";
 const missingChat = "This chat is no longer in the local session folder.";
 
-function useChatStream(path, token, onUnauthorized, watchIds) {
+function useChatStream(path, onUnauthorized, watchIds) {
   const [stream, setStream] = useState({
-    path: null, token: "", snapshots: {}, liveIds: new Set(), connection: connecting, error: "",
+    path: null, snapshots: {}, liveIds: new Set(), connection: connecting, error: "",
   });
 
   useEffect(() => {
     setStream((previous) => {
-      // Keep only the chats still on screen, and only for the same unlock.
-      const retained = path && token && watchIds && previous.token === token
+      // Keep only the chats still on screen.
+      const retained = path && watchIds
         ? watchIds.split(",").filter((id) => previous.snapshots[id]?.messages)
         : [];
       return {
-        path, token, connection: connecting, error: "", liveIds: new Set(),
+        path, connection: connecting, error: "", liveIds: new Set(),
         snapshots: Object.fromEntries(retained.map((id) => [id, previous.snapshots[id]])),
       };
     });
-    if (!token || !path) return;
+    if (!path) return;
     const controller = new AbortController();
     const { signal } = controller;
     let retry;
 
     function update(change) {
-      setStream((previous) => signal.aborted || previous.path !== path || previous.token !== token
+      setStream((previous) => signal.aborted || previous.path !== path
         ? previous : { ...previous, ...change(previous) });
     }
 
     async function connect() {
       try {
-        const response = await fetch(path, { signal, headers: { Authorization: "Bearer " + token } });
+        const response = await fetch(path, { signal });
         if (signal.aborted) return;
         if (response.status === 401) return onUnauthorized();
         if (response.status === 404) {
@@ -67,12 +67,11 @@ function useChatStream(path, token, onUnauthorized, watchIds) {
     }
     void connect();
     return () => { controller.abort(); clearTimeout(retry); };
-  }, [path, token, onUnauthorized, watchIds]);
+  }, [path, onUnauthorized, watchIds]);
 
   return (id) => {
-    const scoped = Boolean(token && path && stream.token === token);
-    const current = scoped && stream.path === path;
-    const saved = scoped ? stream.snapshots[id] : undefined;
+    const current = Boolean(path && stream.path === path);
+    const saved = path ? stream.snapshots[id] : undefined;
     const feed = current || (watchIds && saved?.messages) ? saved : undefined;
     const connection = current ? stream.connection : connecting;
     return {
@@ -83,12 +82,12 @@ function useChatStream(path, token, onUnauthorized, watchIds) {
   };
 }
 
-export function useDeskFeed(id, token, onUnauthorized) {
-  return useChatStream(chatPath(id) + "?watch=1", token, onUnauthorized)("desk");
+export function useDeskFeed(id, onUnauthorized) {
+  return useChatStream(chatPath(id) + "?watch=1", onUnauthorized)("desk");
 }
 
-export function useWorkspaceFeed(ids, token, onUnauthorized) {
+export function useWorkspaceFeed(ids, onUnauthorized) {
   const watchIds = [...ids].sort().join(",");
   const path = watchIds ? "/api/chats/watch?ids=" + watchIds : null;
-  return useChatStream(path, token, onUnauthorized, watchIds);
+  return useChatStream(path, onUnauthorized, watchIds);
 }

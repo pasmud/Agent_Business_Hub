@@ -14,6 +14,9 @@ a { text-decoration: none; }
 h1, h2 { font-family: var(--glass-font-heading); font-weight: var(--glass-heading-weight); }
 [hidden] { display: none !important; }
 .secondary-text { color: var(--muted-foreground); }
+.hub-access { display: grid; place-items: center; min-height: 100%; padding: 1rem; }
+.hub-access-card { width: min(100%, 25rem); }
+.hub-access-check { display: flex; gap: .45rem; align-items: center; color: var(--muted-foreground); }
 .panel-scroll { min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
 .skip-link {
   position: fixed; left: 1rem; top: -4rem; z-index: 12; padding: .6rem 1rem;
