@@ -391,6 +391,8 @@ h1, h2 { font-family: var(--glass-font-heading); font-weight: var(--glass-headin
 .saved-documents .attachment-pill { padding: .18rem .32rem; background: color-mix(in oklch, currentColor 10%, transparent); }
 .attachment-pill svg { width: .8rem; height: .8rem; flex: 0 0 auto; }
 .history-empty { margin: auto; padding: 1rem 0; color: var(--muted-foreground); font-size: .8rem; }
+.history-loading { display: flex; align-items: center; gap: .48rem; justify-content: center; }
+.history-loading [data-slot="spinner"] { color: var(--color-primary-ink); }
 .reply-activity {
   display: inline-flex; align-items: center; gap: .42rem; color: var(--muted-foreground); font-size: .76rem;
   padding: .32rem .56rem; background: var(--assistant-bubble);

@@ -6,6 +6,7 @@ import {
 import { Button } from "@/components/glass/button";
 import { ControlPopover } from "@/components/control-popover";
 import { ChatBubble, ChatMessage, ChatMeta, ChatThread } from "@/components/glass/chat";
+import { Spinner } from "@/components/glass/spinner";
 import { Textarea } from "@/components/glass/textarea";
 import { OfficeDialog } from "@/components/glass/office-dialog";
 import { Card } from "@/components/glass/card";
@@ -332,7 +333,12 @@ export function DeskWindow({
             message={message} agentName={chat.title} grouped={index > 0 && messages[index - 1].role === message.role}
             bubbleRef={message.id === messageId ? replyBubble : undefined}
             editDisabled={busy || Boolean(edit)} onEdit={(text, hasMedia) => beginEdit("saved", text, { hasMedia })} />)}
-          {!messages.length && <p className="history-empty">{feed ? "No recent saved messages." : "Loading recent messages…"}</p>}
+          {!messages.length && !error && (feed
+            ? <p className="history-empty">No recent saved messages.</p>
+            : <div className="history-empty history-loading" role="status">
+              <Spinner aria-hidden className="size-5" />
+              <span>{connection === "Reconnecting…" ? "Reconnecting to chat…" : "Loading recent messages…"}</span>
+            </div>)}
           {typing && <WorkingMessage title={chat.title} state={state} />}
         </ChatThread>
         <DeskControls id={chat.id} title={chat.title} activity={activity} queue={queue} queueRevision={queueRevision}
