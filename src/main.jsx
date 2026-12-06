@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { createRoot } from "react-dom/client";
 import {
   ArrowRight, Bell, BellOff, Check, ChevronDown, Folder, Layers, LayoutGrid,
-  MessageCircle, Moon, Search, Settings2, Sun,
+  MessageCircle, Moon, PanelLeftClose, PanelLeftOpen, Search, Settings2, Sun,
 } from "lucide-react";
 import { Badge } from "@/components/glass/badge";
 import { Button } from "@/components/glass/button";
@@ -22,36 +22,52 @@ const initialTheme = readSetting("agent-business-hub.appearance") ??
   (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
 document.documentElement.classList.toggle("dark", initialTheme === "dark");
 
-function FloorNavigation({ floors, rooms, floorId, onFloor, connection, dragging, onDrop }) {
+function FloorNavigation({ floors, rooms, floorId, onFloor, connection, dragging, onDrop, collapsed, onToggle }) {
   const [target, setTarget] = useState(null);
   const status = {
     connecting: "Connecting to Codex", ready: "Local Codex", unavailable: "Codex folder unavailable", offline: "Office disconnected",
   }[connection];
-  return <aside className="office-sidebar" aria-label="Office navigation">
+  const toggleLabel = collapsed ? "Expand sidebar" : "Collapse sidebar";
+  return <aside id="office-sidebar" className="office-sidebar" aria-label="Office navigation">
     <div className="brand">
       <span className="brand-icon"><LayoutGrid aria-hidden /></span>
-      <span>Agent Business Hub</span>
+      <span className="sidebar-label brand-name" title="Agent Business Hub">Agent Business Hub</span>
     </div>
     <div className="floor-navigation">
-      <h2>Floors</h2>
+      <div className="floor-heading">
+        <h2 className="sidebar-label">Floors</h2>
+        <Button type="button" variant="ghost" shape="rounded" size="icon-sm" className="sidebar-toggle"
+          aria-label={toggleLabel} title={toggleLabel} aria-expanded={!collapsed} aria-controls="office-sidebar" onClick={onToggle}>
+          <span className="sidebar-toggle-icons" aria-hidden>
+            <PanelLeftClose className="sidebar-close-icon" />
+            <PanelLeftOpen className="sidebar-open-icon" />
+          </span>
+        </Button>
+      </div>
       <nav aria-label="Floors" className="floor-list panel-scroll">
-        {floors.map(({ id, name }) => {
+        {floors.map(({ id, name }, index) => {
           const roomsHere = rooms.filter((room) => room.floorId === id).length;
+          const roomCount = count(roomsHere, "room");
           return <Button key={id} type="button" size="sm" variant={floorId === id ? "tinted" : "ghost"}
             className="floor-link" aria-current={floorId === id ? "true" : undefined}
+            aria-label={name + ", " + roomCount} title={collapsed ? name + " · " + roomCount : name}
             data-drop-target={target === id && Boolean(dragging)}
             onClick={() => onFloor(id)}
             onDragOver={(event) => { if (dragging) { event.preventDefault(); event.dataTransfer.dropEffect = "move"; setTarget(id); } }}
             onDragLeave={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setTarget(null); }}
             onDrop={(event) => { if (dragging) { event.preventDefault(); setTarget(null); onDrop(id); } }}>
-            <Layers aria-hidden />
-            <span className="truncate">{name}</span>
-            <span className="floor-room-count" aria-label={count(roomsHere, "room")}>{roomsHere}</span>
+            <span className="floor-mark" aria-hidden>
+              <Layers className="floor-icon" /><span className="floor-number">{index + 1}</span>
+            </span>
+            <span className="sidebar-label floor-name">{name}</span>
+            <span className="sidebar-label floor-room-count">{roomsHere}</span>
           </Button>;
         })}
       </nav>
     </div>
-    <footer className="connection-status" role="status"><i className="status-dot" data-state={connection} />{status}</footer>
+    <footer className="connection-status" role="status" title={status}>
+      <i className="status-dot" data-state={connection} aria-hidden /><span className="sidebar-label">{status}</span>
+    </footer>
   </aside>;
 }
 
@@ -179,6 +195,7 @@ function DoneWorkspace({ completions, onDesk }) {
 function App() {
   const [theme, setTheme] = useState(initialTheme);
   const [tab, setTab] = useState(() => readSetting("agent-business-hub.view") === "workspaces" ? "workspaces" : "office");
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => readSetting("agent-business-hub.sidebar") === "collapsed");
   const [floorId, setFloor] = useState("main");
   const [search, setSearch] = useState("");
   const [token, setToken] = useState("");
@@ -208,6 +225,7 @@ function App() {
   }
 
   useEffect(() => saveSetting("agent-business-hub.view", tab), [tab]);
+  useEffect(() => saveSetting("agent-business-hub.sidebar", sidebarCollapsed ? "collapsed" : "expanded"), [sidebarCollapsed]);
 
   useEffect(() => {
     function focusSearch(event) {
@@ -260,9 +278,11 @@ function App() {
     <a href={focusedChat ? "#dock-chat-" + focusedChat : expanded ? "#dock-workspace-heading" : "#workspace"}
       className="skip-link">{focusedChat ? "Skip to the chat" : expanded ? "Skip to the workspace" : "Skip to the office"}</a>
     <Tabs className="office-shell" value={tab} onValueChange={setTab}
+      data-sidebar-collapsed={sidebarCollapsed || undefined}
       data-workspace-expanded={expanded || undefined} data-chat-maximized={Boolean(focusedChat) || undefined}>
       <FloorNavigation floors={floors} rooms={rooms} floorId={floor?.id} onFloor={onFloor}
-        connection={connection} dragging={draggedRoom} onDrop={dropRoom} />
+        connection={connection} dragging={draggedRoom} onDrop={dropRoom}
+        collapsed={sidebarCollapsed} onToggle={() => setSidebarCollapsed((previous) => !previous)} />
       <header className="workspace-toolbar" id="workspace">
         <div className="office-search">
           <Search aria-hidden />
