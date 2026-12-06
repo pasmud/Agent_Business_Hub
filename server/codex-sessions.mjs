@@ -8,6 +8,11 @@ const TAIL_BYTES = 256 * 1024;
 export const STALE_AFTER_MS = 30 * 60 * 1000;
 const SESSION_ID = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
 const SESSION_FILE = /^rollout-.*\.jsonl$/;
+const TURN_EVENT = /"(?:task_started|task_complete|turn_started|turn_completed|turn_aborted)"/;
+const TURN_PHASE = new Map([
+  ["task_started", "working"], ["turn_started", "working"],
+  ["task_complete", "idle"], ["turn_completed", "idle"], ["turn_aborted", "idle"],
+]);
 
 function parseRecord(line) {
   try {
@@ -89,6 +94,22 @@ function recordedRoot(directory, workspaceRoots) {
   }).sort((a, b) => b.length - a.length)[0];
 }
 
+async function latestTurnPhase(file, size) {
+  let suffix = "";
+  for (let end = size; end > 0;) {
+    const start = Math.max(0, end - TAIL_BYTES);
+    const records = ((await readRange(file, end - start, start)) + suffix).split("\n");
+    suffix = start > 0 ? records.shift() : "";
+    for (let index = records.length - 1; index >= 0; index--) {
+      if (!TURN_EVENT.test(records[index])) continue;
+      const record = parseRecord(records[index]);
+      const phase = record?.type === "event_msg" && TURN_PHASE.get(record.payload?.type);
+      if (phase) return phase;
+    }
+    end = start;
+  }
+}
+
 async function readRollout(path, previous) {
   let file;
   try {
@@ -96,6 +117,7 @@ async function readRollout(path, previous) {
     if (previous?.size === stats.size && previous?.mtimeMs === stats.mtimeMs) {
       return previous;
     }
+    if (previous?.size > stats.size) previous = undefined;
     file = await open(path, "r");
     let meta = previous?.meta;
     if (!meta) {
@@ -129,24 +151,28 @@ async function readRollout(path, previous) {
     let phase = previous?.phase ?? "saved";
     let replyCompletedAt = previous?.replyCompletedAt;
     let finalSaved = false;
+    let sawTurnEvent = false;
     for (const line of lines) {
-      if (!/"(?:task_started|task_complete|turn_started|turn_completed|turn_aborted|final_answer)"/.test(line)) continue;
+      if (!TURN_EVENT.test(line) && !line.includes('"final_answer"')) continue;
       const record = parseRecord(line);
       if (record?.type === "response_item" && record.payload?.type === "message" &&
           record.payload.role === "assistant" && record.payload.phase === "final_answer") {
         finalSaved = true;
       }
-      if (record?.type !== "event_msg") continue;
-      if (["task_started", "turn_started"].includes(record.payload?.type)) {
-        phase = "working";
-        finalSaved = false;
-      }
-      if (["task_complete", "turn_completed", "turn_aborted"].includes(record.payload?.type)) {
-        phase = "idle";
+      const nextPhase = record?.type === "event_msg" && TURN_PHASE.get(record.payload?.type);
+      if (!nextPhase) continue;
+      sawTurnEvent = true;
+      phase = nextPhase;
+      if (phase === "idle") {
         const completedAt = replyCompletionTime(record, finalSaved);
         if (completedAt > (replyCompletedAt ?? 0)) replyCompletedAt = completedAt;
-        finalSaved = false;
       }
+      finalSaved = false;
+    }
+
+    // A fresh scan or a large write can leave the latest turn event outside the tail.
+    if (!sawTurnEvent && start > 0 && (!previous || previous.size < start)) {
+      phase = await latestTurnPhase(file, stats.size) ?? phase;
     }
 
     return { meta, id: id.toLowerCase(), phase, replyCompletedAt, path, mtimeMs: stats.mtimeMs, size: stats.size };

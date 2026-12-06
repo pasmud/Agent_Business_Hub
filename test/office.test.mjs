@@ -72,6 +72,26 @@ test("groups recorded workspaces and Git worktrees without importing child agent
   assert.equal(stale.projects[0].chats.find((chat) => chat.id === first.id).status, "unknown");
 });
 
+test("discovers long-running chats when the start event is outside the latest rollout chunk", async (t) => {
+  const root = await fixtureDirectory(t);
+  const codexHome = join(root, "codex");
+  const chat = await writeChat(codexHome, join(root, "project"), { event: "task_complete" });
+  const runningSource = createCodexSource(codexHome, { cacheMs: 0 });
+  const state = async (source) => (await source.list()).projects[0].chats[0].status;
+  assert.equal(await state(runningSource), "idle");
+
+  const started = { type: "event_msg", payload: { type: "task_started" } };
+  const largeOutput = { type: "response_item", payload: { type: "function_call_output", output: "x".repeat(600 * 1024) } };
+  await appendFile(chat.file, [started, largeOutput].map((record) => JSON.stringify(record)).join("\n") + "\n");
+  assert.equal(await state(runningSource), "working");
+  const restartedSource = createCodexSource(codexHome, { cacheMs: 0 });
+  assert.equal(await state(restartedSource), "working");
+
+  const finished = { type: "event_msg", payload: { type: "task_complete" } };
+  await appendFile(chat.file, JSON.stringify(finished) + "\n");
+  assert.equal(await state(restartedSource), "idle");
+});
+
 test("an unavailable Codex session folder leaves an empty office", async (t) => {
   const root = await fixtureDirectory(t);
   assert.deepEqual(await createCodexSource(join(root, "missing")).list(), { available: false, projects: [] });

@@ -125,7 +125,7 @@ function FloorWorkspace({ rooms, floor, search, connection, editable, notice, on
   const visible = rooms.flatMap((room) => {
     if (!query && room.floorId !== floor?.id) return [];
     const matchesRoom = [room.name, room.roomName, room.path].some((value) => value.toLowerCase().includes(query));
-    const chats = room.chats.filter((chat) => (filter === "all" || chat.status === "working") &&
+    const chats = room.chats.filter((chat) => (query || filter === "all" || chat.status === "working") &&
       (matchesRoom || chat.title.toLowerCase().includes(query)));
     return chats.length ? [{ ...room, chats }] : [];
   });
@@ -144,13 +144,13 @@ function FloorWorkspace({ rooms, floor, search, connection, editable, notice, on
       <div><h1>{query ? "Search results" : floor?.name ?? "Office"}</h1>
         <p>{count(visible.length, "room")} · {count(chats.length, "desk")}{running > 0 && <> · <span className="working-text">{running} working</span></>}</p>
       </div>
-      <Tabs value={filter} onValueChange={setFilter}>
+      {!query && <Tabs value={filter} onValueChange={setFilter}>
         <TabsList aria-label="Filter desks">
           <TabsTrigger value="all">All desks</TabsTrigger>
           <TabsTrigger value="working">Working</TabsTrigger>
         </TabsList>
         <TabsContent value={filter} className="sr-only">{count(chats.length, "desk")} visible</TabsContent>
-      </Tabs>
+      </Tabs>}
     </header>
     {notice && <p className={notice.error ? "workspace-notice inline-error" : "workspace-notice inline-success"} role="status">{notice.message}</p>}
     <div ref={scroll} className="workspace-scroll panel-scroll" aria-label="Project rooms" tabIndex={0}>
