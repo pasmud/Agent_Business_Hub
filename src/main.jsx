@@ -15,6 +15,7 @@ import { Workspace } from "@/components/workspace";
 import { count, officeRooms, readSetting, saveSetting, timeFormat, useOffice } from "@/lib/office";
 import { useCompletions } from "@/lib/completions";
 import { useWorkspaces } from "@/lib/workspaces";
+import { useWorkspaceScreen } from "@/hooks/use-workspace-screen";
 import "./styles.css";
 
 const initialTheme = readSetting("agent-business-hub.appearance") ??
@@ -190,6 +191,8 @@ function App() {
   const onUnauthorized = useCallback(() => setToken(""), []);
   const { office, connection, saving, changeLayout, dragging } = useOffice(token, onUnauthorized);
   const workspaces = useWorkspaces();
+  const workspaceScreen = useWorkspaceScreen(tab === "workspaces");
+  const { expanded, focusedChat } = workspaceScreen;
   const rooms = useMemo(() => officeRooms(office), [office]);
   const completions = useCompletions(rooms, office?.available);
   const floors = office?.layout.floors ?? [];
@@ -208,7 +211,7 @@ function App() {
 
   useEffect(() => {
     function focusSearch(event) {
-      if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey || manage || desk ||
+      if (event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey || manage || desk || expanded || focusedChat ||
           event.target.closest("input, textarea, select, [contenteditable]")) return;
       event.preventDefault();
       setTab("office");
@@ -216,7 +219,7 @@ function App() {
     }
     document.addEventListener("keydown", focusSearch);
     return () => document.removeEventListener("keydown", focusSearch);
-  }, [manage, desk]);
+  }, [manage, desk, expanded, focusedChat]);
 
   async function onChange(action) {
     const layout = await changeLayout(action);
@@ -254,8 +257,10 @@ function App() {
   const unlockDesk = () => { setUnlockingDesk(true); setManage(true); };
   const themeLabel = theme === "dark" ? "Switch to light mode" : "Switch to dark mode";
   return <>
-    <a href="#workspace" className="skip-link">Skip to the office</a>
-    <Tabs className="office-shell" value={tab} onValueChange={setTab}>
+    <a href={focusedChat ? "#dock-chat-" + focusedChat : expanded ? "#dock-workspace-heading" : "#workspace"}
+      className="skip-link">{focusedChat ? "Skip to the chat" : expanded ? "Skip to the workspace" : "Skip to the office"}</a>
+    <Tabs className="office-shell" value={tab} onValueChange={setTab}
+      data-workspace-expanded={expanded || undefined} data-chat-maximized={Boolean(focusedChat) || undefined}>
       <FloorNavigation floors={floors} rooms={rooms} floorId={floor?.id} onFloor={onFloor}
         connection={connection} dragging={draggedRoom} onDrop={dropRoom} />
       <header className="workspace-toolbar" id="workspace">
@@ -290,7 +295,7 @@ function App() {
           event.dataTransfer.effectAllowed = "move";
         }} />
       <DoneWorkspace completions={completions} onDesk={openDesk} />
-      <Workspace rooms={rooms} state={workspaces} active={tab === "workspaces"} token={token}
+      <Workspace rooms={rooms} state={workspaces} screen={workspaceScreen} active={tab === "workspaces"} token={token}
         onUnlock={unlockDesk} onUnauthorized={onUnauthorized} />
     </Tabs>
     {chat && <AgentDesk key={chat.id} chat={chat} room={room} token={token} onUnauthorized={onUnauthorized}
