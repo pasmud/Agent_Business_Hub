@@ -83,6 +83,7 @@
   --room-lagoon: #087d79;
   --room-violet: #6c52b7;
   --room-rose: #a74d73;
+  --chat-tag-amber: #925716;
 }
 
 .dark {
@@ -145,4 +146,5 @@
   --room-lagoon: #67d4ce;
   --room-violet: #b3a0f2;
   --room-rose: #e49fbc;
+  --chat-tag-amber: #ffc175;
 }

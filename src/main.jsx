@@ -10,9 +10,11 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/glass/car
 import { Input } from "@/components/glass/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/glass/tabs";
 import { AgentDesk, deskState, deskStateLabels } from "@/components/agent-desk";
+import { ChatTagMark } from "@/components/chat-tag";
 import { ManageOffice } from "@/components/manage-office";
 import { Workspace } from "@/components/workspace";
 import { count, officeRooms, readSetting, saveSetting, timeFormat, useOffice } from "@/lib/office";
+import { useChatTags } from "@/lib/chat-tags";
 import { useCompletions } from "@/lib/completions";
 import { useWorkspaces } from "@/lib/workspaces";
 import { useWorkspaceScreen } from "@/hooks/use-workspace-screen";
@@ -98,6 +100,7 @@ function RoomCard({ room, editable, expanded, onExpand, onDesk, onDragStart, onD
             }}>
             <MessageCircle aria-hidden />
             <span className="desk-name" title={chat.title}>{chat.title}</span>
+            <ChatTagMark tag={chat.colorTag} />
             <span className="desk-state"><i className="status-dot" data-state={deskState(chat)} />{deskStateLabels[deskState(chat)]}</span>
           </Button>)}
           {room.chats.length > 6 && <Button type="button" variant="ghost" size="sm" className="desk-expand"
@@ -181,7 +184,7 @@ function DoneWorkspace({ completions, onDesk }) {
       {entries.length ? <ul className="completion-list">{entries.map((chat) => <li key={chat.id}>
         <Button type="button" variant="outline" shape="rounded" className="completion-row" onClick={() => onDesk(chat.projectId, chat.id)}>
           <span className="completion-icon"><Check aria-hidden /></span>
-          <span className="completion-text"><strong>{chat.title}</strong><span>{chat.roomName}</span></span>
+          <span className="completion-text"><strong><ChatTagMark tag={chat.colorTag} />{chat.title}</strong><span>{chat.roomName}</span></span>
           <time dateTime={new Date(chat.replyCompletedAt).toISOString()}>{timeFormat.format(chat.replyCompletedAt)}</time>
           <ArrowRight className="completion-arrow" aria-hidden />
         </Button>
@@ -211,7 +214,8 @@ function App() {
   const workspaces = useWorkspaces();
   const workspaceScreen = useWorkspaceScreen(tab === "workspaces");
   const { expanded, focusedChat } = workspaceScreen;
-  const rooms = useMemo(() => officeRooms(office), [office]);
+  const { tags, setTag } = useChatTags();
+  const rooms = useMemo(() => officeRooms(office, tags), [office, tags]);
   const completions = useCompletions(rooms, office?.available);
   const floors = office?.layout.floors ?? [];
   const floor = floors.find(({ id }) => id === floorId) ?? floors[0];
@@ -317,10 +321,10 @@ function App() {
         }} />
       <DoneWorkspace completions={completions} onDesk={openDesk} />
       <Workspace rooms={rooms} state={workspaces} screen={workspaceScreen} active={tab === "workspaces"} token={token}
-        canViewReply={!desk && !manage} onReplyViewed={completions.markViewed}
+        canViewReply={!desk && !manage} onReplyViewed={completions.markViewed} onTagChange={setTag}
         onUnlock={unlockDesk} onUnauthorized={onUnauthorized} />
     </Tabs>
-    {chat && <AgentDesk key={chat.id} chat={chat} room={room} token={token} onUnauthorized={onUnauthorized}
+    {chat && <AgentDesk key={chat.id} chat={chat} room={room} token={token} onUnauthorized={onUnauthorized} onTagChange={setTag}
       onClose={() => {
         setDesk(null);
         if (tab === "done" && document.activeElement === document.body) doneTab.current?.focus();
