@@ -9,6 +9,13 @@ import { api, chatPath, count } from "@/lib/office";
 
 const firstQueuePage = [null];
 
+function thinkingLabel(effort) {
+  if (!effort) return "Unavailable";
+  if (effort === "none") return "Off";
+  if (effort === "xhigh") return "Extra high";
+  return effort[0].toUpperCase() + effort.slice(1).replace(/[-_]/g, " ");
+}
+
 function QueuedMessage({ item, number, busy, action, onEdit, onWithdraw }) {
   const attachments = item.files.length + item.mediaCount;
   return <ChatMessage from="user" name={"Queued prompt " + number} className="queued-message">
@@ -27,7 +34,7 @@ function QueuedMessage({ item, number, busy, action, onEdit, onWithdraw }) {
 }
 
 export function DeskControls({
-  id, title, activity, queue, queueRevision, busy, onEdit, onWithdraw, onUnauthorized, activityStatus, children,
+  id, title, settings, activity, queue, queueRevision, busy, onEdit, onWithdraw, onUnauthorized, activityStatus, children,
 }) {
   const [controls, setControls] = useState();
   const [queuePage, setQueuePage] = useState(null);
@@ -42,7 +49,12 @@ export function DeskControls({
   const note = useId();
   const queueScroll = useRef(null);
   const root = chatPath(id);
-  const currentModel = chosenModel?.previous === activity?.model ? chosenModel?.value ?? activity?.model : activity?.model;
+  const savedModel = settings?.model ?? activity?.model;
+  const currentModel = chosenModel?.previous === savedModel ? chosenModel?.value ?? savedModel : savedModel;
+  const turnEffort = activity?.model === currentModel ? activity?.reasoningEffort : undefined;
+  const effort = (currentModel === savedModel ? settings?.reasoningEffort : undefined) ?? turnEffort;
+  const thinking = thinkingLabel(effort);
+  const modelStatus = (currentModel ?? "Model unavailable") + " · Thinking level " + thinking.toLowerCase();
   const listed = controls?.models.some((model) => model.id === currentModel);
   const pending = queue?.pending ?? 0;
   const oldestAt = queue?.oldestAt;
@@ -135,17 +147,21 @@ export function DeskControls({
     </section>}
     {children}
     <div className="desk-control-bar">
-      <ControlPopover label={"Choose model for " + title} title={currentModel ?? "Choose model"} className="model-toggle"
-        trigger={<><span>{currentModel ?? "Model"}</span><ChevronUp aria-hidden /></>}
+      <ControlPopover label={"Choose model for " + title + ". " + modelStatus} title={modelStatus} className="model-toggle"
+        trigger={<><span className="model-name">{currentModel ?? "Model"}</span>
+          <span className="model-effort">{effort ? thinking : "—"}</span><ChevronUp aria-hidden /></>}
         onOpenChange={(open) => { setModelsOpen(open); if (open) setError(""); }}>
         <div className="desk-model-options">
           <Select value={currentModel ?? ""} aria-label={"Model for " + title} aria-describedby={note}
             disabled={Boolean(action) || !controls?.models.length}
             onChange={(event) => void update("model", "/controls", { type: "model", model: event.target.value },
-              ({ model }) => setChosenModel({ value: model, previous: activity?.model }))}>
+              ({ model }) => setChosenModel({ value: model, previous: savedModel }))}>
             {!listed && <option value={currentModel ?? ""} disabled>{currentModel ?? "Choose a model"}</option>}
             {controls?.models.map(({ id, name }) => <option value={id} key={id}>{name}</option>)}
           </Select>
+          <dl className="desk-thinking-level">
+            <dt>Thinking level</dt><dd>{thinking}</dd>
+          </dl>
           <div className="desk-control-help">
             <p id={note}>{controls?.message ?? (controls ? "Model changes apply to future turns." : "Checking available models…")}</p>
             {controls?.message && <Button type="button" variant="ghost" size="xs"

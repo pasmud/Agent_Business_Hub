@@ -1,3 +1,5 @@
+import { chatSettings } from "./codex-chat-settings.mjs";
+
 const TURN_START = new Set(["task_started", "turn_started"]);
 const TURN_END = new Set(["task_complete", "turn_completed"]);
 const TOOL_ITEMS = new Map([
@@ -26,7 +28,7 @@ export function createActivity() {
   let finalSaved = false;
   let latestReply;
   let completedReply;
-  let model;
+  let settings;
 
   function note(kind, at) {
     events.push({ kind, at });
@@ -49,9 +51,15 @@ export function createActivity() {
     const kind = payload?.type;
     const time = Date.parse(record.timestamp);
     const at = Number.isFinite(time) ? time : null;
-    const observedModel = type === "turn_context" ? payload?.model
-      : kind === "thread_settings_applied" ? payload.thread_settings?.model : undefined;
-    if (typeof observedModel === "string" && observedModel.length <= 160) model = observedModel;
+    const recorded = type === "turn_context"
+      ? chatSettings(payload?.model, payload?.effort ?? payload?.collaboration_mode?.settings?.reasoning_effort)
+      : type === "event_msg" && kind === "thread_settings_applied"
+        ? chatSettings(payload.thread_settings?.model, payload.thread_settings?.reasoning_effort ?? payload.thread_settings?.effort)
+        : undefined;
+    if (recorded) {
+      const modelChanged = recorded.model && recorded.model !== settings?.model;
+      settings = { ...(modelChanged ? {} : settings), ...recorded };
+    }
 
     if (type === "event_msg" && TURN_START.has(kind)) {
       active = true;
@@ -109,7 +117,7 @@ export function createActivity() {
     const current = active ? stale ? "unknown" : finalSaved ? "reply" : [...calls.values()].at(-1) ?? state : state;
     return {
       state: current, events: [...events],
-      ...(model ? { model } : {}),
+      ...settings,
       ...(completedReply ? { completedReply } : {}),
       ...(active && !stale && turnId ? { turnId } : {}),
     };

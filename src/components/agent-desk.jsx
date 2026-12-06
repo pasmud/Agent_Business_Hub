@@ -342,7 +342,8 @@ export function DeskWindow({
           </div>)}
         {typing && <WorkingMessage title={chat.title} state={state} />}
       </ChatThread>
-      <DeskControls id={chat.id} title={chat.title} activity={activity} queue={queue} queueRevision={queueRevision}
+      <DeskControls id={chat.id} title={chat.title} settings={chat.settings} activity={activity}
+        queue={queue} queueRevision={queueRevision}
         busy={busy || Boolean(edit)} onUnauthorized={onUnauthorized}
         activityStatus={<Activity title={chat.title} activity={activity} queue={queue} connection={connection} state={state}
           listening={voice.listening} notice={notice} success={success} />}

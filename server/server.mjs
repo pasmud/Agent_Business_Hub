@@ -117,7 +117,7 @@ export function createHub({
   queueMessage = (submission) => queueCodexMessage(submission, codexRuntime),
   codexControls = createCodexControls(codexHome, codexRuntime),
 } = {}) {
-  const codex = createCodexSource(codexHome);
+  const codex = createCodexSource(codexHome, { sqliteHome: queueHome });
   const layout = createLayoutStore(join(dataDir, "layout.json"));
   const proof = hash(adminToken);
   const sessionKey = randomBytes(32);

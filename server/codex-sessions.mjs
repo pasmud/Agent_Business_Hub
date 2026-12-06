@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { open, readFile, readdir, stat } from "node:fs/promises";
 import { join, posix, win32 } from "node:path";
 import { replyCompletionTime } from "./codex-activity.mjs";
+import { readStoredChatSettings } from "./codex-chat-settings.mjs";
 
 const HEADER_BYTES = 1024 * 1024;
 const TAIL_BYTES = 256 * 1024;
@@ -206,7 +207,9 @@ async function readTitles(codexHome) {
   return titles;
 }
 
-export function createCodexSource(codexHome, { cacheMs = 4000, now = Date.now } = {}) {
+export function createCodexSource(codexHome, {
+  cacheMs = 4000, now = Date.now, sqliteHome = process.env.CODEX_SQLITE_HOME || codexHome,
+} = {}) {
   const rollouts = new Map();
   const roots = new Map();
   let sessions = new Map();
@@ -247,6 +250,7 @@ export function createCodexSource(codexHome, { cacheMs = 4000, now = Date.now } 
     }
 
     const projects = new Map();
+    const settings = readStoredChatSettings(sqliteHome);
     const observedAt = now();
     for (const { id, meta, mtimeMs, phase, replyCompletedAt } of discovered.values()) {
       const style = pathStyle(meta.cwd);
@@ -267,6 +271,7 @@ export function createCodexSource(codexHome, { cacheMs = 4000, now = Date.now } 
         cwd,
         status: phase === "working" && observedAt - mtimeMs > STALE_AFTER_MS ? "unknown" : phase,
         replyCompletedAt,
+        settings: settings.get(id),
         updatedAt: new Date(Math.max(mtimeMs, indexed?.updatedAt ?? 0)).toISOString(),
       });
     }
