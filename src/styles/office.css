@@ -194,6 +194,7 @@ h1, h2 { font-family: var(--glass-font-heading); font-weight: var(--glass-headin
 .completion-text span, .completion-row time, .completion-arrow { color: var(--muted-foreground); font-size: .75rem; }
 
 .office-dialog:modal {
+  position: fixed; inset: 0; margin: auto;
   display: flex; flex-direction: column; min-height: 0; padding: 0; overflow: hidden;
   border: 1px solid var(--border); color: var(--foreground);
   background: color-mix(in oklch, var(--popover) 96%, transparent);
@@ -202,7 +203,7 @@ h1, h2 { font-family: var(--glass-font-heading); font-weight: var(--glass-headin
 .office-dialog::backdrop { background: rgb(9 15 28 / 25%); backdrop-filter: blur(2px); }
 .dark .office-dialog::backdrop { background: rgb(0 0 0 / 63%); }
 .desk-dialog:modal {
-  position: fixed; inset: .75rem .75rem auto auto; margin: 0;
+  inset: .75rem .75rem auto auto; margin: 0;
   width: min(var(--desk-width, 43rem), calc(100vw - 1.5rem));
   height: min(var(--desk-height, 100dvh), calc(100dvh - 1.5rem));
   max-width: none; max-height: none;
@@ -244,7 +245,9 @@ h1, h2 { font-family: var(--glass-font-heading); font-weight: var(--glass-headin
 .desk-resize-width::after { width: 3px; height: 2rem; }
 .desk-resize-height { inset: auto 1.2rem 0; height: .55rem; cursor: ns-resize; }
 .desk-resize-height::after { width: 2rem; height: 3px; }
-.manage-dialog:modal { width: min(45rem, calc(100vw - 1.5rem)); max-height: calc(100dvh - 1.5rem); }
+.manage-dialog:modal {
+  width: min(45rem, calc(100vw - 1.5rem)); height: fit-content; max-height: calc(100dvh - 1.5rem);
+}
 .dialog-heading {
   display: flex; align-items: flex-start; justify-content: space-between; gap: .65rem;
   flex: 0 0 auto; padding: .9rem 1rem .8rem; border-bottom: 1px solid var(--border);
@@ -315,13 +318,15 @@ h1, h2 { font-family: var(--glass-font-heading); font-weight: var(--glass-headin
 .stop-reply svg { fill: currentColor; }
 .desk-toolbar-error { min-width: 0; font-size: .73rem; }
 .control-popover {
+  --control-menu-width: min(21rem, calc(100vw - 1rem));
   position: fixed; margin: 0;
-  inset: var(--control-menu-top, auto) auto var(--control-menu-bottom, 8px) var(--control-menu-left, 8px);
-  inline-size: min(21rem, calc(100vw - 1rem)); max-height: min(19rem, var(--control-menu-height, 19rem));
+  inset: var(--control-menu-top, auto) auto var(--control-menu-bottom, 8px)
+    clamp(8px, var(--control-menu-left, 8px), calc(100vw - var(--control-menu-width) - 8px));
+  inline-size: var(--control-menu-width); max-height: min(19rem, var(--control-menu-height, 19rem));
   padding: .63rem; color: var(--foreground); background: var(--popover); border: 1px solid var(--border);
   box-shadow: 0 .7rem 2rem rgb(0 0 0 / 18%); font-size: .78rem;
 }
-.control-popover.chat-tag-menu { inline-size: min(10rem, calc(100vw - 1rem)); padding: .3rem; }
+.control-popover.chat-tag-menu { --control-menu-width: min(10rem, calc(100vw - 1rem)); padding: .3rem; }
 .desk-model-options { display: grid; gap: .35rem; min-width: 0; }
 .desk-control-help, .activity-line { display: flex; align-items: center; gap: .35rem; }
 .desk-control-help { flex-wrap: wrap; color: var(--muted-foreground); }
@@ -599,7 +604,7 @@ h1, h2 { font-family: var(--glass-font-heading); font-weight: var(--glass-headin
 .add-chat-row small { color: var(--muted-foreground); }
 
 .manage-scroll, .settings-content, .unlock-form, .settings-form { display: grid; gap: .7rem; }
-.manage-scroll { padding: .9rem; }
+.manage-scroll { grid-auto-rows: max-content; padding: .9rem; }
 .unlock-form label, .settings-form label { font-size: .79rem; font-weight: 800; }
 .unlock-form button { justify-self: end; }
 .settings-form { gap: .33rem; }
