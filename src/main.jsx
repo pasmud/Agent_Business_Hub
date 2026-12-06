@@ -169,7 +169,7 @@ function DoneWorkspace({ completions, onDesk }) {
   const { entries, sound, toggleSound, clear } = completions;
   return <TabsContent value="done" forceMount className="workspace">
     <header className="workspace-title">
-      <div><h1>Done</h1><p>{count(entries.length, "completed chat")}</p></div>
+      <div><h1>Done</h1><p>{count(entries.length, "unread reply")}</p></div>
       <div className="action-group">
         <Button type="button" variant="ghost" size="sm" aria-pressed={sound} onClick={toggleSound}>
           {sound ? <Bell /> : <BellOff />}{sound ? "Sound on" : "Sound off"}
@@ -177,7 +177,7 @@ function DoneWorkspace({ completions, onDesk }) {
         <Button type="button" variant="secondary" size="sm" disabled={!entries.length} onClick={clear}>Clear list</Button>
       </div>
     </header>
-    <div className="workspace-scroll panel-scroll" aria-label="Completed chats" tabIndex={0}>
+    <div className="workspace-scroll panel-scroll" aria-label="Unread completed chats" tabIndex={0}>
       {entries.length ? <ul className="completion-list">{entries.map((chat) => <li key={chat.id}>
         <Button type="button" variant="outline" shape="rounded" className="completion-row" onClick={() => onDesk(chat.projectId, chat.id)}>
           <span className="completion-icon"><Check aria-hidden /></span>
@@ -185,7 +185,7 @@ function DoneWorkspace({ completions, onDesk }) {
           <time dateTime={new Date(chat.replyCompletedAt).toISOString()}>{timeFormat.format(chat.replyCompletedAt)}</time>
           <ArrowRight className="completion-arrow" aria-hidden />
         </Button>
-      </li>)}</ul> : <div className="workspace-empty"><Check aria-hidden /><h2>No completed replies yet</h2>
+      </li>)}</ul> : <div className="workspace-empty"><Check aria-hidden /><h2>No unread replies</h2>
         <p>New replies appear here when Codex finishes a turn.</p>
       </div>}
     </div>
@@ -205,6 +205,7 @@ function App() {
   const [draggedRoom, setDraggedRoom] = useState(null);
   const [notice, setNotice] = useState(null);
   const searchInput = useRef(null);
+  const doneTab = useRef(null);
   const onUnauthorized = useCallback(() => setToken(""), []);
   const { office, connection, saving, changeLayout, dragging } = useOffice(token, onUnauthorized);
   const workspaces = useWorkspaces();
@@ -293,7 +294,7 @@ function App() {
         <TabsList aria-label="Office views">
           <TabsTrigger value="office">Office</TabsTrigger>
           <TabsTrigger value="workspaces">Workspaces</TabsTrigger>
-          <TabsTrigger value="done">Done ({completions.entries.length})</TabsTrigger>
+          <TabsTrigger ref={doneTab} value="done">Done ({completions.entries.length})</TabsTrigger>
         </TabsList>
         <div className="toolbar-actions">
           <Button type="button" variant="ghost" size="icon-sm" aria-label={themeLabel} title={themeLabel} onClick={changeTheme}>
@@ -316,10 +317,14 @@ function App() {
         }} />
       <DoneWorkspace completions={completions} onDesk={openDesk} />
       <Workspace rooms={rooms} state={workspaces} screen={workspaceScreen} active={tab === "workspaces"} token={token}
+        canViewReply={!desk && !manage} onReplyViewed={completions.markViewed}
         onUnlock={unlockDesk} onUnauthorized={onUnauthorized} />
     </Tabs>
     {chat && <AgentDesk key={chat.id} chat={chat} room={room} token={token} onUnauthorized={onUnauthorized}
-      onClose={() => setDesk(null)} onUnlock={unlockDesk}
+      onClose={() => {
+        setDesk(null);
+        if (tab === "done" && document.activeElement === document.body) doneTab.current?.focus();
+      }} onUnlock={unlockDesk} canViewReply={!manage} onReplyViewed={completions.markViewed}
       onDock={() => { workspaces.dock(chat.id); setDesk(null); setTab("workspaces"); }} />}
     {manage && <ManageOffice office={office} rooms={rooms} token={token} onClose={() => setManage(false)}
       saving={saving} onChange={onChange}

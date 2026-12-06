@@ -11,6 +11,12 @@ const CALL_START = new Set(["function_call", "custom_tool_call"]);
 const CALL_END = new Set(["function_call_output", "custom_tool_call_output"]);
 const EVENTS_LIMIT = 5;
 
+export function replyCompletionTime(record, hasFinalAnswer) {
+  if (record?.type !== "event_msg" || !TURN_END.has(record.payload?.type) ||
+      (!hasFinalAnswer && !record.payload.last_agent_message)) return 0;
+  return Date.parse(record.timestamp) || 0;
+}
+
 export function createActivity() {
   const calls = new Map();
   const events = [];
@@ -18,6 +24,8 @@ export function createActivity() {
   let turnId;
   let active = false;
   let finalSaved = false;
+  let latestReply;
+  let completedReply;
   let model;
 
   function note(kind, at) {
@@ -36,7 +44,7 @@ export function createActivity() {
     if (kind) note(kind === "input" ? "inputReceived" : kind + (failed ? "Failed" : "Done"), at);
   }
 
-  function observe(record, message) {
+  function observe(record, message, messageId) {
     const { type, payload } = record;
     const kind = payload?.type;
     const time = Date.parse(record.timestamp);
@@ -50,6 +58,7 @@ export function createActivity() {
       state = "thinking";
       turnId = payload.turn_id;
       finalSaved = false;
+      latestReply = undefined;
       calls.clear();
       events.length = 0;
       note("started", at);
@@ -57,11 +66,24 @@ export function createActivity() {
     }
     if (type === "event_msg" && turnId && payload?.turn_id && payload.turn_id !== turnId) return;
     if (type === "event_msg" && (TURN_END.has(kind) || kind === "turn_aborted")) {
+      const completedAt = replyCompletionTime(record, latestReply?.phase === "final_answer");
+      if (completedAt > (completedReply?.completedAt ?? 0)) {
+        const text = typeof payload.last_agent_message === "string" ? payload.last_agent_message.trim() : undefined;
+        const messageId = latestReply?.phase === "final_answer" || latestReply?.text === text ? latestReply?.id : undefined;
+        completedReply = { completedAt, messageId };
+      }
+      latestReply = undefined;
       active = false;
       calls.clear();
       state = kind === "turn_aborted" ? "interrupted" : finalSaved ? "reply" : "complete";
       if (events.at(-1)?.kind !== state) note(state, at);
       return;
+    }
+    // Keep the completed bubble's identity even when the transcript tail starts mid-turn.
+    if (message?.role === "user") latestReply = undefined;
+    if (message?.role === "assistant" &&
+        (message.phase === "final_answer" || latestReply?.phase !== "final_answer")) {
+      latestReply = { id: messageId, phase: message.phase, text: message.text.trim() };
     }
     if (!active) return;
 
@@ -88,6 +110,7 @@ export function createActivity() {
     return {
       state: current, events: [...events],
       ...(model ? { model } : {}),
+      ...(completedReply ? { completedReply } : {}),
       ...(active && !stale && turnId ? { turnId } : {}),
     };
   }

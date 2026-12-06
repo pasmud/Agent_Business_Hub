@@ -120,7 +120,7 @@ function WorkspaceSettings({ state, mode, onClose }) {
   </OfficeDialog>;
 }
 
-export function Workspace({ rooms, state, screen, token, active, onUnlock, onUnauthorized }) {
+export function Workspace({ rooms, state, screen, token, active, canViewReply, onReplyViewed, onUnlock, onUnauthorized }) {
   const [modal, setModal] = useState(null);
   const workspace = state.active;
   const { expanded, focusedChat, setFocusedChat, toggle } = screen;
@@ -137,6 +137,7 @@ export function Workspace({ rooms, state, screen, token, active, onUnlock, onUna
     return { id, content: entry
       ? <DeskWindow chat={entry.chat} room={entry.room} token={token} deskFeed={feed(id)} onUnlock={onUnlock}
         onUnauthorized={onUnauthorized} onClose={() => state.undock(id)}
+        canViewReply={canViewReply && !modal && (!focusedChat || id === focusedChat)} onReplyViewed={onReplyViewed}
         maximized={id === focusedChat} onToggleMaximized={() => setFocusedChat(id === focusedChat ? null : id)}
         onBefore={index > 0 ? () => state.order(id, -1) : undefined}
         onAfter={index < workspace.chatIds.length - 1 ? () => state.order(id, 1) : undefined} />

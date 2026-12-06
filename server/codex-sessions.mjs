@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { open, readFile, readdir, stat } from "node:fs/promises";
 import { join, posix, win32 } from "node:path";
+import { replyCompletionTime } from "./codex-activity.mjs";
 
 const HEADER_BYTES = 1024 * 1024;
 const TAIL_BYTES = 256 * 1024;
@@ -142,10 +143,8 @@ async function readRollout(path, previous) {
       }
       if (["task_complete", "turn_completed", "turn_aborted"].includes(record.payload?.type)) {
         phase = "idle";
-        if (record.payload.type !== "turn_aborted" && (finalSaved || record.payload.last_agent_message)) {
-          const time = Date.parse(record.timestamp);
-          if (Number.isFinite(time)) replyCompletedAt = Math.max(time, replyCompletedAt ?? 0);
-        }
+        const completedAt = replyCompletionTime(record, finalSaved);
+        if (completedAt > (replyCompletedAt ?? 0)) replyCompletedAt = completedAt;
         finalSaved = false;
       }
     }

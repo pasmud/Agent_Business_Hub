@@ -122,11 +122,12 @@ async function readSavedChat(file, size) {
       continue; // The last log record can still be in flight.
     }
     const message = visibleMessage(record);
-    activity.observe(record, message);
-    if (!message) continue;
+    const text = message?.text.trim();
+    if (!message || (!text && !message.images.length && !message.audioCount)) {
+      activity.observe(record);
+      continue;
+    }
     const { role, images, audioCount, source } = message;
-    const text = message.text.trim();
-    if (!text && !images.length && !audioCount) continue;
     const recordedAt = Date.parse(record.timestamp);
     const time = Number.isFinite(recordedAt) ? recordedAt : record.payload?.completed_at_ms;
     const sentAt = Number.isSafeInteger(time) && Math.abs(time) <= 8640000000000000 ? time : undefined;
@@ -143,6 +144,7 @@ async function readSavedChat(file, size) {
       messages.push({ id, role, text, sentAt, images, audioCount, sources: new Set([source]) });
       if (messages.length > RECENT_MESSAGES) messages.shift();
     }
+    activity.observe(record, message, messages.at(-1).id);
   }
 
   let previewBudget = MAX_IMAGE_DATA_LENGTH;

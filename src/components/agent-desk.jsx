@@ -1,4 +1,4 @@
-import React, { memo, useId, useRef, useState } from "react";
+import React, { memo, useEffect, useId, useRef, useState } from "react";
 import {
   ArrowUp, AudioLines, ChevronLeft, ChevronRight, File, LockKeyhole, Maximize2, Mic, MicOff, Minimize2,
   PanelTop, Paperclip, Pencil, X,
@@ -46,14 +46,14 @@ function readFile(file) {
   });
 }
 
-const DeskMessage = memo(function DeskMessage({ message, grouped, agentName, onEdit, editDisabled }) {
+const DeskMessage = memo(function DeskMessage({ message, grouped, agentName, onEdit, editDisabled, bubbleRef }) {
   const isUser = message.role === "user";
   const speaker = isUser ? "You" : agentName;
   const time = Number.isFinite(message.sentAt) ? new Date(message.sentAt) : undefined;
   const { text, files } = isUser ? splitLocalAttachments(message.text) : { text: message.text, files: [] };
   return (
     <ChatMessage from={message.role} name={speaker} grouped={grouped}>
-      <ChatBubble className="message-bubble">
+      <ChatBubble ref={bubbleRef} className="message-bubble">
         {text && (message.html && !isUser
           ? <MarkdownReply html={message.html} />
           : <p className="preserve-lines">{text}</p>)}
@@ -139,17 +139,48 @@ export function AgentDesk(props) {
 
 export function DeskWindow({
   chat, room, token, onClose, onUnlock, onUnauthorized, onDock, onBefore, onAfter, size, deskFeed, maximized, onToggleMaximized,
+  canViewReply, onReplyViewed,
 }) {
   const { feed, connection, error } = deskFeed;
   const composerId = useId();
   const picker = useRef(null);
   const textarea = useRef(null);
+  const replyBubble = useRef(null);
+  const [focused, setFocused] = useState(false);
   const { text: prompt, files, sending: starting, reading, edit } = useDraft(chat.id);
   const [queueRevision, setQueueRevision] = useState(0);
   const [drop, setDrop] = useState(false);
   const [notice, setNotice] = useState("");
   const [success, setSuccess] = useState("");
   const { messages = [], activity, queue } = (token && feed) || {};
+  const { completedAt, messageId } = activity?.completedReply ?? {};
+  const viewing = canViewReply && Boolean(size || maximized || focused);
+
+  useEffect(() => {
+    if (!viewing || !completedAt) return;
+    const bubble = replyBubble.current;
+    // Legacy completion records can lack a matching saved message.
+    let visible = !bubble;
+    let acknowledged = false;
+    function acknowledge() {
+      if (!acknowledged && visible && document.visibilityState === "visible") {
+        acknowledged = true;
+        onReplyViewed(chat.id, completedAt);
+      }
+    }
+    const observer = bubble && new IntersectionObserver(([entry]) => {
+      visible = entry.intersectionRatio > 0;
+      acknowledge();
+    });
+    observer?.observe(bubble);
+    document.addEventListener("visibilitychange", acknowledge);
+    acknowledge();
+    return () => {
+      observer?.disconnect();
+      document.removeEventListener("visibilitychange", acknowledge);
+    };
+  }, [viewing, completedAt, messageId, chat.id, onReplyViewed]);
+
   const state = queue?.pending > 0 && !working.has(activity?.state) && activity?.state !== "input"
     ? "queued" : activity?.state;
   const typing = connection === "Live" && working.has(state);
@@ -267,6 +298,7 @@ export function DeskWindow({
         <ChatThread className="desk-history" hasOlder={false} motionKey={motionKey} aria-label="Recent messages">
           {messages.map((message, index) => <DeskMessage key={message.id}
             message={message} agentName={chat.title} grouped={index > 0 && messages[index - 1].role === message.role}
+            bubbleRef={message.id === messageId ? replyBubble : undefined}
             editDisabled={busy || Boolean(edit)} onEdit={(text, hasMedia) => beginEdit("saved", text, { hasMedia })} />)}
           {!messages.length && <p className="history-empty">{feed ? "No recent saved messages." : "Loading recent messages…"}</p>}
           {typing &&
@@ -344,7 +376,9 @@ export function DeskWindow({
     {size.handles}
   </OfficeDialog>;
 
-  return <Card id={"dock-chat-" + chat.id} role="region" aria-label={chat.title + " chat"} tabIndex={maximized ? -1 : undefined}
+  return <Card id={"dock-chat-" + chat.id} role="region" aria-label={chat.title + " chat"} tabIndex={-1}
+    onFocus={() => setFocused(true)}
+    onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false); }}
     data-maximized={maximized || undefined} material="solid" elevation="flat" size="sm" className="docked-desk" {...dragEvents}>
     <header className="dialog-heading">
       <div className="min-w-0"><p className="secondary-text">{room.roomName}</p><h2 title={chat.title}>{indicator}{chat.title}</h2></div>
