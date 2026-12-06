@@ -92,6 +92,44 @@ test("discovers long-running chats when the start event is outside the latest ro
   assert.equal(await state(restartedSource), "idle");
 });
 
+test("refreshes each chat's stored settings without a new turn", async (t) => {
+  const root = await fixtureDirectory(t);
+  const codexHome = join(root, "codex");
+  const sqliteHome = join(root, "sqlite");
+  const project = join(root, "project");
+  const first = await writeChat(codexHome, project);
+  const second = await writeChat(codexHome, project);
+  const third = await writeChat(codexHome, project);
+  await mkdir(sqliteHome);
+  const path = join(sqliteHome, "state_5.sqlite");
+  const database = new DatabaseSync(path);
+  try {
+    database.exec("CREATE TABLE threads (id TEXT PRIMARY KEY, model TEXT, reasoning_effort TEXT)");
+    const insert = database.prepare("INSERT INTO threads VALUES (?, ?, ?)");
+    insert.run(first.id, "model-one", "ultra");
+    insert.run(second.id, "model-two", "none");
+    insert.run(randomUUID(), "unrelated-model", "high");
+  } finally {
+    database.close();
+  }
+
+  const source = createCodexSource(codexHome, { sqliteHome, cacheMs: 0 });
+  const settings = async () => new Map((await source.list()).projects[0].chats.map((chat) => [chat.id, chat.settings]));
+  assert.deepEqual(await settings(), new Map([
+    [first.id, { model: "model-one", reasoningEffort: "ultra" }],
+    [second.id, { model: "model-two", reasoningEffort: "none" }],
+    [third.id, undefined],
+  ]));
+
+  const writer = new DatabaseSync(path);
+  try {
+    writer.prepare("UPDATE threads SET model = ?, reasoning_effort = ? WHERE id = ?").run("model-two", "high", first.id);
+  } finally {
+    writer.close();
+  }
+  assert.deepEqual((await settings()).get(first.id), { model: "model-two", reasoningEffort: "high" });
+});
+
 test("an unavailable Codex session folder leaves an empty office", async (t) => {
   const root = await fixtureDirectory(t);
   assert.deepEqual(await createCodexSource(join(root, "missing")).list(), { available: false, projects: [] });
@@ -140,7 +178,7 @@ test("chat controls authenticate writes and reject a stale stop request", async 
   const codexHome = join(root, "codex");
   const chat = await writeChat(codexHome, join(root, "project"));
   await appendFile(chat.file, [
-    { type: "turn_context", payload: { model: "recorded-model" } },
+    { type: "turn_context", payload: { model: "recorded-model", effort: "high" } },
     { type: "event_msg", payload: { type: "task_started", turn_id: "current-turn" } },
   ].map((record) => JSON.stringify(record)).join("\n") + "\n");
   const received = [];
@@ -165,6 +203,7 @@ test("chat controls authenticate writes and reject a stale stop request", async 
   assert.equal((await response.json()).models[0].id, "new-model");
   const { activity } = await (await fetch(url, { headers: authorization })).json();
   assert.equal(activity.model, "recorded-model");
+  assert.equal(activity.reasoningEffort, "high");
   assert.equal(activity.turnId, "current-turn");
   assert.equal((await post("/controls", { type: "model", model: "new-model" }, "http://example.test")).status, 403);
   assert.equal((await post("/controls", { type: "interrupt", turnId: "stale-turn" })).status, 409);

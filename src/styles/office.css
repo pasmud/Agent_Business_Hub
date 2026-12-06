@@ -310,9 +310,15 @@ h1, h2 { font-family: var(--glass-font-heading); font-weight: var(--glass-headin
   padding-block: .04rem .36rem; min-height: 2.05rem;
 }
 .desk-control-bar > :is(.model-toggle, .composer-activity) { min-width: 0; flex: 0 1 auto; }
-.model-toggle { max-width: 48%; }
+.model-toggle { max-width: 65%; }
+.model-effort {
+  flex-shrink: 0; padding-inline-start: .35rem; border-inline-start: 1px solid var(--border);
+  color: var(--muted-foreground); max-inline-size: 50%;
+}
 .desk-control-bar > .composer-activity { flex-shrink: 2; }
-.model-toggle span, .composer-state-label, .desk-toolbar-error { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.model-name, .model-effort, .composer-state-label, .desk-toolbar-error {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
 .composer-activity { color: var(--muted-foreground); }
 .composer-activity .status-dot { inline-size: .42rem; block-size: .42rem; }
 .composer-queue-count { display: inline-flex; flex-shrink: 0; align-items: center; gap: .15rem; font-size: .7rem; }
@@ -331,6 +337,8 @@ h1, h2 { font-family: var(--glass-font-heading); font-weight: var(--glass-headin
 }
 .control-popover.chat-tag-menu { --control-menu-width: min(10rem, calc(100vw - 1rem)); padding: .3rem; }
 .desk-model-options { display: grid; gap: .35rem; min-width: 0; }
+.desk-thinking-level { display: flex; justify-content: space-between; gap: .5rem; color: var(--muted-foreground); }
+.desk-thinking-level dd { color: var(--foreground); overflow-wrap: anywhere; }
 .desk-control-help, .activity-line { display: flex; align-items: center; gap: .35rem; }
 .desk-control-help { flex-wrap: wrap; color: var(--muted-foreground); }
 .activity-connection { margin-inline-start: auto; color: var(--muted-foreground); font-size: .72rem; }
