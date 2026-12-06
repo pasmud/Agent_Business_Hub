@@ -1,7 +1,7 @@
 import React, { useLayoutEffect, useRef } from "react";
 
 const IDLE_SPEED = 0.2;
-const MAX_SPEED_INCREASE = 0.85;
+const MAX_SPEED_INCREASE = 0.35;
 
 const layers = Array.from({ length: 8 }, (_, index) => ({
   "--orb-layer-duration": (2.8 + index * 0.41) + "s",
@@ -27,7 +27,7 @@ export function DictationOrb({ voiceLevel }) {
     function animate(now) {
       const target = IDLE_SPEED + voiceLevel.current * MAX_SPEED_INCREASE;
       const elapsed = Math.min(now - lastFrame, 100);
-      const responseTime = target > speed ? 85 : 210;
+      const responseTime = target > speed ? 150 : 310;
       const next = speed + (target - speed) * (1 - Math.exp(-elapsed / responseTime));
       if (speed !== target) setSpeed(Math.abs(target - next) < 0.004 ? target : next);
       lastFrame = now;
