@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { readSetting, saveSetting } from "./office.js";
 
 const SINCE = "agent-business-hub.done-since";
 const SOUND = "agent-business-hub.completion-sound";
 const LAST_CHIME = "agent-business-hub.last-chime";
+const VIEWED_PREFIX = "agent-business-hub.done-viewed.";
 
 function playChime(audio) {
   for (const [index, pitch] of [660, 880].entries()) {
@@ -27,10 +28,26 @@ export function useCompletions(rooms, available) {
   const [sound, setSound] = useState(() => readSetting(SOUND) !== "off");
   const audio = useRef();
   const observed = useRef(null);
-  const entries = useMemo(() => rooms.flatMap(({ id: projectId, roomName, chats }) =>
+  const [viewed, setViewed] = useState(() => new Map());
+  const completions = useMemo(() => rooms.flatMap(({ id: projectId, roomName, chats }) =>
     chats.filter(({ replyCompletedAt }) => replyCompletedAt > since)
       .map((chat) => ({ ...chat, projectId, roomName })))
     .sort((a, b) => b.replyCompletedAt - a.replyCompletedAt), [rooms, since]);
+  const entries = useMemo(() => completions.filter(({ id, replyCompletedAt }) =>
+    replyCompletedAt > Math.max(viewed.get(id) ?? 0, Number(readSetting(VIEWED_PREFIX + id)) || 0)
+  ), [completions, viewed]);
+
+  const rememberViewed = useCallback((id, completedAt) => {
+    setViewed((previous) => completedAt > (previous.get(id) ?? 0)
+      ? new Map(previous).set(id, completedAt) : previous);
+  }, []);
+
+  const markViewed = useCallback((id, completedAt) => {
+    if (completedAt <= since) return;
+    const key = VIEWED_PREFIX + id;
+    if (completedAt > (Number(readSetting(key)) || 0)) saveSetting(key, completedAt);
+    rememberViewed(id, completedAt);
+  }, [rememberViewed, since]);
 
   function armAudio() {
     if (!window.AudioContext) return;
@@ -47,6 +64,7 @@ export function useCompletions(rooms, available) {
     function sync(event) {
       if (event.key === SINCE && Number(event.newValue)) setSince(Number(event.newValue));
       if (event.key === SOUND) setSound(event.newValue !== "off");
+      if (event.key?.startsWith(VIEWED_PREFIX)) rememberViewed(event.key.slice(VIEWED_PREFIX.length), Number(event.newValue));
     }
     document.addEventListener("click", activate, true);
     document.addEventListener("keydown", activate, true);
@@ -56,14 +74,14 @@ export function useCompletions(rooms, available) {
       document.removeEventListener("keydown", activate, true);
       window.removeEventListener("storage", sync);
     };
-  }, [sound]);
+  }, [sound, rememberViewed]);
 
   useEffect(() => {
     if (!available) return;
     const seen = observed.current;
     observed.current ??= new Map();
     let newest = 0;
-    for (const { id, replyCompletedAt } of entries) {
+    for (const { id, replyCompletedAt } of completions) {
       if (seen && replyCompletedAt > (seen.get(id) ?? 0)) newest = Math.max(newest, replyCompletedAt);
       observed.current.set(id, replyCompletedAt);
     }
@@ -71,7 +89,7 @@ export function useCompletions(rooms, available) {
       saveSetting(LAST_CHIME, newest);
       playChime(audio.current);
     }
-  }, [entries, sound, available]);
+  }, [completions, sound, available]);
 
   function toggleSound() {
     if (!sound) armAudio();
@@ -79,5 +97,5 @@ export function useCompletions(rooms, available) {
     setSound(!sound);
   }
 
-  return { entries, sound, toggleSound, clear: () => setSince(Date.now()) };
+  return { entries, sound, toggleSound, markViewed, clear: () => setSince(Date.now()) };
 }

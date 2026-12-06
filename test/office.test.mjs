@@ -404,9 +404,15 @@ test("desk feed reports queue, thinking, tool activity, and formatted replies on
       item("function_call_output", { call_id: "call-1", output: "private tool output" }),
       item("reasoning", { summary: ["private reasoning content"] }),
       item("message", { role: "assistant", phase: "final_answer", content: [{ type: "output_text", text: markdown }] }),
-      event("task_complete"),
     );
-    const completed = await nextSnapshot(({ activity }) => activity.state === "reply");
+    const saved = await nextSnapshot(({ activity }) => activity.state === "reply");
+    assert.equal(saved.activity.completedReply, undefined);
+    const timestamp = new Date().toISOString();
+    await append({ ...event("task_complete"), timestamp });
+    const completed = await nextSnapshot(({ activity }) => Boolean(activity.completedReply));
+    assert.deepEqual(completed.activity.completedReply, {
+      completedAt: Date.parse(timestamp), messageId: saved.messages[0].id,
+    });
     assert.deepEqual(completed.activity.events.map(({ kind }) => kind), ["started", "command", "commandDone", "reply"]);
     assert.doesNotMatch(JSON.stringify(completed), /private tool output|private reasoning content/);
     assert.equal(completed.queue.pending, 0);
@@ -522,17 +528,23 @@ test("office marks a completed reply once and preserves it when the next turn st
   const chat = await writeChat(codexHome, join(root, "project"));
   const source = createCodexSource(codexHome, { cacheMs: 0 });
   const checkedChat = async () => (await source.list()).projects[0].chats[0];
+  const read = createSavedChatReader(chat.file);
   const completed = "2026-12-05T13:42:08.456Z";
   const append = (type, fields = {}, timestamp = new Date().toISOString()) => appendFile(chat.file,
     JSON.stringify({ timestamp, type: "event_msg", payload: { type, ...fields } }) + "\n");
   await append("task_started");
   assert.equal((await checkedChat()).replyCompletedAt, undefined);
+  await append("agent_message", { message: "The build is ready." }, completed);
   await append("task_complete", { last_agent_message: "The build is ready." }, completed);
   assert.equal((await checkedChat()).replyCompletedAt, Date.parse(completed));
+  const { activity, messages } = await read();
+  assert.deepEqual(activity.completedReply, { completedAt: Date.parse(completed), messageId: messages[0].id });
   await append("task_started");
   assert.equal((await checkedChat()).status, "working");
   assert.equal((await checkedChat()).replyCompletedAt, Date.parse(completed));
+  await append("agent_message", { message: "Still working." });
   await append("turn_aborted");
   await append("task_complete");
   assert.equal((await checkedChat()).replyCompletedAt, Date.parse(completed));
+  assert.deepEqual((await read()).activity.completedReply, activity.completedReply);
 });
