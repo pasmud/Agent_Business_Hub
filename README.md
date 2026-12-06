@@ -15,6 +15,8 @@ Open the local address printed in the terminal. The hub reads your active sessio
 
 Use the floor navigator or search to find a chat. Click its desk, or focus it and press **E**, to see the recorded activity and chat ID. Desk activity comes from saved Codex events. A running event that has gone quiet is shown as **State unknown**.
 
+Use **Collapse sidebar** beside **Floors** to switch to a narrow rail. The numbered buttons still select floors and accept room drops. The hub remembers your sidebar preference in this browser.
+
 ### Chat from a desk
 
 Open a desk and unlock office management to send a follow-up and see saved Codex messages. Replies use the chat’s name and render Markdown headings, links, tables, task lists, and Mermaid diagrams. The chat dot shows green for idle, blinking orange for working, and blue for done. Expand **Recent activity** to see the last recorded events.
