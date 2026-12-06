@@ -1,7 +1,7 @@
 import React, { useId, useLayoutEffect, useRef, useState } from "react";
 import { Button } from "@/components/glass/button";
 
-export function ComposerPopover({ label, trigger, className, onOpenChange, children }) {
+export function ComposerPopover({ label, title = label, trigger, className, onOpenChange, children }) {
   const id = useId();
   const button = useRef(null);
   const menu = useRef(null);
@@ -28,7 +28,7 @@ export function ComposerPopover({ label, trigger, className, onOpenChange, child
 
   return <>
     <Button ref={button} type="button" size="sm" variant={open ? "tinted" : "ghost"} className={className}
-      popoverTarget={id} aria-label={label} title={label} aria-expanded={open} aria-controls={id}>{trigger}</Button>
+      popoverTarget={id} aria-label={label} title={title} aria-expanded={open} aria-controls={id}>{trigger}</Button>
     <div id={id} ref={menu} popover="auto" className="composer-popover glass-strong rounded-surface panel-scroll"
       onToggle={(event) => {
         const showing = event.currentTarget.matches(":popover-open");

@@ -272,7 +272,8 @@ h1, h2 { font-family: var(--glass-font-heading); font-weight: var(--glass-headin
   padding-block: .04rem .36rem; min-height: 2.05rem;
 }
 .desk-control-bar > :is(.model-toggle, .composer-activity) { min-width: 0; flex: 0 1 auto; }
-.model-toggle { max-width: 46%; }
+.model-toggle { max-width: 48%; }
+.desk-control-bar > .composer-activity { flex-shrink: 2; }
 .model-toggle span, .composer-state-label, .desk-toolbar-error { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .composer-activity { color: var(--muted-foreground); }
 .composer-activity .status-dot { inline-size: .42rem; block-size: .42rem; }

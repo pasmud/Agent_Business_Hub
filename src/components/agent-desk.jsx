@@ -367,7 +367,12 @@ export function DeskWindow({
               <Button type="button" variant="secondary" size="icon-sm" aria-label="Attach files" title="Attach files"
                 disabled={busy || editingQueue} onClick={() => picker.current.click()}><Paperclip /></Button>
               <Textarea id={composerId} ref={textarea} rows={1} maxRows={4} placeholder="Message"
-                value={prompt} disabled={starting && Boolean(edit)} onChange={(event) => { setSuccess(""); update({ text: event.target.value }); }}
+                value={prompt} disabled={starting && Boolean(edit)} onChange={(event) => {
+                  const text = event.target.value;
+                  setSuccess("");
+                  if (notice === PROMPT_LIMIT_TEXT && text.trim().length <= MAX_PROMPT_LENGTH) setNotice("");
+                  update({ text });
+                }}
                 onKeyDown={(event) => {
                   if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) {
                     event.preventDefault();
