@@ -9,6 +9,7 @@ import { pathToFileURL } from "node:url";
 import { createCodexSource } from "./codex-sessions.mjs";
 import { CodexChatError, createSavedChatReader, queueCodexMessage, readQueueStatus } from "./codex-chat.mjs";
 import { MAX_FILE_UPLOAD_LENGTH, prepareFilePrompt, readFileUploads } from "./chat-attachments.mjs";
+import { MAX_PROMPT_JSON_BYTES, MAX_PROMPT_LENGTH, PROMPT_LIMIT_TEXT } from "../public/chat-limits.js";
 import { validImageUpload } from "./chat-images.mjs";
 import { createCodexControls } from "./codex-controls.mjs";
 import { createCodexRuntime } from "./codex-runtime.mjs";
@@ -23,8 +24,8 @@ const ASSET_TYPES = new Map([
 ]);
 const BUILT_ASSET = /^\/assets\/[a-z\d_-]+\.(js|css|woff2)$/i;
 const MAX_BODY_BYTES = 32768;
-const MAX_CHAT_BODY_BYTES = MAX_BODY_BYTES + MAX_FILE_UPLOAD_LENGTH;
-const MAX_PROMPT_LENGTH = 4000;
+const MAX_PROMPT_BODY_BYTES = MAX_BODY_BYTES + MAX_PROMPT_JSON_BYTES;
+const MAX_CHAT_BODY_BYTES = MAX_PROMPT_BODY_BYTES + MAX_FILE_UPLOAD_LENGTH;
 const LOCAL_ADDRESS = "127.0.0.1";
 const CHAT_ROUTE = /^\/api\/chats\/([a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12})(?:\/(queue|controls))?$/i;
 const FEED_INTERVAL_MS = 650;
@@ -262,17 +263,17 @@ export function createHub({
         }
         if (action === "queue") {
           if (request.method === "GET") return json(response, 200, await codexControls.listQueue(threadId, url.searchParams.get("cursor")));
-          const body = await readBody(request);
+          const body = await readBody(request, MAX_PROMPT_BODY_BYTES);
           if (body.type === "resume") {
             resumeQueued(threadId);
             return json(response, 202, { status: "starting" });
           }
           if (body.type === "cancel") return json(response, 200, await codexControls.cancelQueued(threadId, body.id));
           if (body.type === "edit" && typeof body.prompt === "string" &&
-              body.prompt.length <= MAX_PROMPT_LENGTH && !body.prompt.includes("\0")) {
+              body.prompt.trim().length <= MAX_PROMPT_LENGTH && !body.prompt.includes("\0")) {
             return json(response, 200, await codexControls.updateQueued(threadId, body.id, body.prompt.trim()));
           }
-          throw new CodexChatError("Write a queued message of up to 4,000 characters.", 400);
+          throw new CodexChatError(PROMPT_LIMIT_TEXT, 400);
         }
 
         if (request.method === "GET") {
@@ -289,7 +290,7 @@ export function createHub({
         if (!files) throw new CodexChatError("Check the attachment types and sizes. " + FILE_LIMIT_TEXT, 400);
         if (!prompt && !images.length && !files.length) throw new CodexChatError("Write a message or attach a file.", 400);
         if (prompt.length > MAX_PROMPT_LENGTH || prompt.includes("\0")) {
-          throw new CodexChatError("Write a message between 1 and 4,000 characters.", 400);
+          throw new CodexChatError(PROMPT_LIMIT_TEXT, 400);
         }
         if (queueing.has(threadId)) throw new CodexChatError("A prompt is still being queued for this chat.", 409);
 

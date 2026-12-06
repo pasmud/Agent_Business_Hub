@@ -214,7 +214,8 @@ export async function queueCodexMessage({ codexHome, threadId, prompt, images = 
 
   try {
     if (await runtime?.queueInBackground?.(enqueue)) return;
-    if (images.length || media.length) {
+    // Larger prompts go over stdio, within the limit of a single JSON-RPC request.
+    if (images.length || media.length || prompt.length > 8_000) {
       await withCodex(codexHome, enqueue, { timeout: 30000 });
       return;
     }

@@ -1,10 +1,10 @@
 import React, { memo, useEffect, useId, useRef, useState } from "react";
 import {
-  ArrowUp, AudioLines, ChevronLeft, ChevronRight, File, LockKeyhole, Maximize2, Mic, MicOff, Minimize2,
+  ArrowUp, AudioLines, ChevronLeft, ChevronRight, Clock3, File, LockKeyhole, Maximize2, Mic, MicOff, Minimize2,
   PanelTop, Paperclip, Pencil, Terminal, Wrench, X,
 } from "lucide-react";
 import { Button } from "@/components/glass/button";
-import { Badge } from "@/components/glass/badge";
+import { ComposerPopover } from "@/components/composer-popover";
 import { ChatBubble, ChatMessage, ChatMeta, ChatThread } from "@/components/glass/chat";
 import { Textarea } from "@/components/glass/textarea";
 import { OfficeDialog } from "@/components/glass/office-dialog";
@@ -19,6 +19,7 @@ import { changeDraft, leaveEdit, readDraft, useDraft } from "@/lib/drafts";
 import { api, chatPath, count, statusLabels, timeFormat } from "@/lib/office";
 import { attachmentMediaType, FILE_LIMIT_TEXT, MAX_FILES, MAX_FILE_BYTES, splitLocalAttachments } from "../../public/chat-attachments.js";
 import { MAX_IMAGE_BYTES } from "../../public/chat-images.js";
+import { MAX_PROMPT_LENGTH, PROMPT_LIMIT_TEXT } from "../../public/chat-limits.js";
 
 const labels = {
   ready: "Ready for a message", queued: "Waiting for Codex", started: "Turn started",
@@ -35,7 +36,7 @@ const activityTime = new Intl.DateTimeFormat(undefined, { timeStyle: "medium" })
 function appendDictation(text, words) {
   if (!words) return text;
   const gap = text && !/\s$/.test(text) ? " " : "";
-  return (text + gap + words).slice(0, 4000);
+  return text + gap + words;
 }
 
 function readFile(file) {
@@ -105,7 +106,7 @@ function DeskStatus({ chat, activity }) {
   </span>;
 }
 
-function Activity({ activity, queue, connection, state }) {
+function Activity({ title, activity, queue, connection, state, listening, notice, success }) {
   const queueDetail = {
     starting: "Starting this chat in Codex…",
     ready: "Codex has loaded the chat. It will pick up queued prompts when ready.",
@@ -116,27 +117,30 @@ function Activity({ activity, queue, connection, state }) {
     : state === "input" ? "Respond to the request in Codex."
     : state === "unknown" ? "No recent activity has been saved for this turn."
     : queue === null ? "Queue status is temporarily unavailable." : "";
-  return (
-    <div className="desk-activity">
+  const status = state === "queued" && queue?.dispatch === "starting" ? "Starting Codex" : labels[state] ?? connection;
+  const visibleStatus = notice || (listening ? "Listening…" : status);
+  const trigger = <>
+    {listening ? <span className="dictation-wave" aria-hidden><i /><i /><i /><i /></span> : <i className="status-dot" data-state={state} />}
+    <span className="composer-state-label" title={visibleStatus} role="status">{visibleStatus}</span>
+    {!!queue?.pending && <span className="composer-queue-count" title={count(queue.pending, "queued prompt")}>
+      <Clock3 aria-hidden />{queue.pending}
+    </span>}
+  </>;
+  return <>
+    <ComposerPopover label={"Chat activity for " + title} className="composer-activity" trigger={trigger}>
       <div className="activity-line">
-        <Badge variant={working.has(state) ? "tinted" : "secondary"} role="status">
-          <i className="status-dot" data-state={state} /> {state === "queued" && queue?.dispatch === "starting" ? "Starting Codex" : labels[state] ?? connection}
-        </Badge>
-        {!!queue?.pending && <Badge variant="outline" title={queue.oldestAt ? "Oldest queued prompt since " + timeFormat.format(queue.oldestAt) : undefined}>{queue.pending} queued</Badge>}
-        {activity?.events.length > 0 && (
-          <details className="activity-history">
-            <summary>Recent activity</summary>
-            <ol className="panel-scroll">
-              {activity.events.map(({ kind, at }, index) =>
-                <li key={index}>{labels[kind]} {at != null && <time dateTime={new Date(at).toISOString()}>{activityTime.format(at)}</time>}</li>)}
-            </ol>
-          </details>
-        )}
-        <span className="activity-connection" data-live={connection === "Live"} role="status">{connection}</span>
+        <strong>{listening ? "Listening…" : status}</strong>
+        <span className="activity-connection" data-live={connection === "Live"}>{connection}</span>
       </div>
+      {notice && <p className="inline-error">{notice}</p>}
       {detail && <p className="secondary-text">{detail}</p>}
-    </div>
-  );
+      {activity?.events.length > 0 && <ol className="activity-events" aria-label="Recent activity">
+        {activity.events.map(({ kind, at }, index) =>
+          <li key={index}>{labels[kind]} {at != null && <time dateTime={new Date(at).toISOString()}>{activityTime.format(at)}</time>}</li>)}
+      </ol>}
+    </ComposerPopover>
+    {success && <span className="sr-only" role="status">{success}</span>}
+  </>;
 }
 
 function WorkingMessage({ title, state }) {
@@ -215,7 +219,7 @@ export function DeskWindow({
   function beginEdit(kind, text, options = {}) {
     const current = readDraft(chat.id);
     if (busy || current.edit) return;
-    update({ text: text.slice(0, 4000), files: [], edit: { kind, ...options, previousText: current.text, previousFiles: current.files } });
+    update({ text, files: [], edit: { kind, ...options, previousText: current.text, previousFiles: current.files } });
     setNotice("");
     setSuccess("");
     textarea.current?.focus();
@@ -255,6 +259,10 @@ export function DeskWindow({
     const current = readDraft(chat.id);
     const hasAttachments = current.files.length || current.edit?.attachments;
     if (!token || current.sending || current.reading || (!voice.listening && !current.text.trim() && !hasAttachments)) return;
+    if (current.text.trim().length > MAX_PROMPT_LENGTH) {
+      setNotice(PROMPT_LIMIT_TEXT);
+      return;
+    }
     const queuedEdit = current.edit?.kind === "queued";
     update({ sending: true });
     setNotice("");
@@ -266,6 +274,10 @@ export function DeskWindow({
       if (!text && !hasAttachments) return;
       if (outgoing !== current.text) changeDraft(chat.id, (draft) =>
         draft.text === current.text ? { ...draft, text: outgoing } : draft);
+      if (text.length > MAX_PROMPT_LENGTH) {
+        setNotice(PROMPT_LIMIT_TEXT);
+        return;
+      }
       await api(chatPath(chat.id) + (queuedEdit ? "/queue" : ""), { method: "POST", token, body: queuedEdit
         ? { type: "edit", id: current.edit.id, prompt: text }
         : { prompt: text, files: current.files.map(({ file, data }) => ({ name: file.name, data })) } });
@@ -323,7 +335,8 @@ export function DeskWindow({
         </ChatThread>
         <DeskControls id={chat.id} title={chat.title} activity={activity} queue={queue} queueRevision={queueRevision}
           token={token} busy={busy || Boolean(edit)} onUnauthorized={onUnauthorized}
-          activityStatus={<Activity activity={activity} queue={queue} connection={connection} state={state} />}
+          activityStatus={<Activity title={chat.title} activity={activity} queue={queue} connection={connection} state={state}
+            listening={voice.listening} notice={notice} success={success} />}
           onEdit={(item) => beginEdit("queued", item.text, { id: item.id, attachments: Boolean(item.files.length || item.mediaCount) })}
           onWithdraw={(id) => { if (readDraft(chat.id).edit?.id === id && !readDraft(chat.id).sending) cancelEdit(); }}>
           <form className="desk-composer" data-drop={drop} onSubmit={send} onPaste={(event) => {
@@ -353,7 +366,7 @@ export function DeskWindow({
               }} />
               <Button type="button" variant="secondary" size="icon-sm" aria-label="Attach files" title="Attach files"
                 disabled={busy || editingQueue} onClick={() => picker.current.click()}><Paperclip /></Button>
-              <Textarea id={composerId} ref={textarea} rows={1} maxRows={4} maxLength={4000} placeholder="Message"
+              <Textarea id={composerId} ref={textarea} rows={1} maxRows={4} placeholder="Message"
                 value={prompt} disabled={starting && Boolean(edit)} onChange={(event) => { setSuccess(""); update({ text: event.target.value }); }}
                 onKeyDown={(event) => {
                   if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) {
@@ -372,11 +385,6 @@ export function DeskWindow({
                 title={editingQueue ? "Update queued prompt" : edit ? "Send revised prompt" : "Send message"} loading={starting}
                 disabled={busy || (!voice.listening && !prompt.trim() && !files.length && !edit?.attachments)}><ArrowUp /></Button>
             </div>
-            {voice.listening && <p className="compose-listening" role="status">
-              <span className="dictation-wave" aria-hidden><i /><i /><i /><i /></span>Listening…
-            </p>}
-            {notice && <p className="inline-error" role="status">{notice}</p>}
-            {success && <p className="inline-success" role="status">{success}</p>}
           </form>
         </DeskControls>
       </> : (

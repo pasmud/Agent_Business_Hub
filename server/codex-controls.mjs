@@ -14,7 +14,7 @@ function plainQueueItem({ id, input }) {
   return { id, text, files, block, mediaCount: content.filter(({ type }) => type !== "text").length };
 }
 
-export function createCodexControls(codexHome, { withOwner }) {
+export function createCodexControls(codexHome, { withOwner, withModelOwner = withOwner }) {
 
   async function modelsFor(request) {
     const models = new Map();
@@ -32,15 +32,19 @@ export function createCodexControls(codexHome, { withOwner }) {
   async function readControls(threadId) {
     try {
       return { connected: true, models: await withOwner(threadId, modelsFor) };
-    } catch (error) {
-      return error.status === 409 ? { connected: false, models: [], message: error.message }
-        : { connected: true, models: [], message: "Codex’s model catalog is temporarily unavailable." };
+    } catch {
+      // Listing the catalog does not need a loaded chat.
+      try {
+        return { connected: false, models: await withCodex(codexHome, modelsFor) };
+      } catch {
+        return { connected: false, models: [], message: "Codex’s model catalog is temporarily unavailable." };
+      }
     }
   }
 
   async function setModel(threadId, model) {
     if (!validString(model)) throw new CodexChatError("Choose a model for this chat.", 400);
-    return withOwner(threadId, async (request) => {
+    return withModelOwner(threadId, async (request) => {
       if (!(await modelsFor(request)).some(({ id }) => id === model)) {
         throw new CodexChatError("This model isn’t available for this chat.", 400);
       }
