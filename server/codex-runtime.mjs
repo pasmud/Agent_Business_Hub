@@ -2,6 +2,12 @@ import { CodexChatError, CodexRpcError, openCodexConnection, withCodex } from ".
 
 const NOT_CONNECTED = "Use Codex Desktop for this control until the chat is loaded by the hub or a shared app server.";
 const sharedOptions = { shared: true, timeout: 5000 };
+const releaseIdleChat = { config: { thread_unload_delay_secs: 5 } };
+
+function heldByAnotherApp(error) {
+  return error instanceof CodexRpcError && error.method === "thread/resume" &&
+    typeof error.detail === "string" && error.detail.includes("already has an active writer");
+}
 
 async function threadStatus(request, threadId) {
   const { thread } = await request("thread/read", { threadId, includeTurns: false });
@@ -26,6 +32,19 @@ export function createCodexRuntime(codexHome) {
     }
   }
 
+  async function backgroundConnection() {
+    if (!background?.available) background = openCodexConnection(codexHome, { timeout: 30000 });
+    const connection = background;
+    try {
+      await connection.ready;
+      return connection;
+    } catch (error) {
+      if (background === connection) background = undefined;
+      connection.close();
+      throw error;
+    }
+  }
+
   async function resumeOn(request, threadId, dedicated) {
     const status = await threadStatus(request, threadId);
     if (status === "active" || (!dedicated && status === "idle")) return "ready";
@@ -34,7 +53,7 @@ export function createCodexRuntime(codexHome) {
       threadId,
       excludeTurns: true,
       // Once the queue drains, release idle chats promptly for Codex Desktop.
-      ...(dedicated && status === "notLoaded" ? { config: { thread_unload_delay_secs: 5 } } : {}),
+      ...(dedicated && status === "notLoaded" ? releaseIdleChat : {}),
     });
     if (dedicated) {
       await request("thread/unsubscribe", { threadId }).catch(() => {});
@@ -56,19 +75,10 @@ export function createCodexRuntime(codexHome) {
         if (sharedReady) throw error;
       }
 
-      if (!background?.available) background = openCodexConnection(codexHome, { timeout: 30000 });
-      const connection = background;
-      try {
-        await connection.ready;
-      } catch (error) {
-        if (background === connection) background = undefined;
-        connection.close();
-        throw error;
-      }
+      const connection = await backgroundConnection();
       return await resumeOn(connection.request, threadId, true);
     } catch (error) {
-      if (error instanceof CodexRpcError && error.method === "thread/resume" &&
-          typeof error.detail === "string" && error.detail.includes("already has an active writer")) return "owned";
+      if (heldByAnotherApp(error)) return "owned";
       return "unavailable";
     }
   }
@@ -106,5 +116,35 @@ export function createCodexRuntime(codexHome) {
     }
   }
 
-  return { resumeQueued, queueInBackground, withOwner, close: () => background?.close() };
+  async function withModelOwner(threadId, run) {
+    try {
+      return await withOwner(threadId, run);
+    } catch (error) {
+      if (error.message !== NOT_CONNECTED) throw error;
+    }
+
+    let connection;
+    let resumed = false;
+    try {
+      connection = await backgroundConnection();
+      const { request } = connection;
+      const status = await threadStatus(request, threadId);
+      if (!loaded(status)) {
+        if (status !== "notLoaded") throw new Error("The chat could not be loaded.");
+        await request("thread/resume", { threadId, excludeTurns: true, ...releaseIdleChat });
+        resumed = true;
+      }
+      return await run(request);
+    } catch (error) {
+      if (heldByAnotherApp(error)) {
+        throw new CodexChatError("Close this chat in Codex Desktop, then choose the model here.", 409);
+      }
+      if (error instanceof CodexChatError) throw error;
+      throw new CodexChatError("Codex couldn’t apply the model to this chat. Try again when the chat is idle.");
+    } finally {
+      if (resumed) await connection.request("thread/unsubscribe", { threadId }).catch(() => {});
+    }
+  }
+
+  return { resumeQueued, queueInBackground, withOwner, withModelOwner, close: () => background?.close() };
 }

@@ -8,6 +8,7 @@ import { test } from "node:test";
 import { createCodexSource } from "../server/codex-sessions.mjs";
 import { createSavedChatReader } from "../server/codex-chat.mjs";
 import { createHub } from "../server/server.mjs";
+import { MAX_PROMPT_LENGTH } from "../public/chat-limits.js";
 
 async function fixtureDirectory(t) {
   const parent = resolve(tmpdir());
@@ -114,6 +115,11 @@ test("chat controls authenticate writes and reject a stale stop request", async 
   assert.equal((await post("/controls", { type: "interrupt", turnId: activity.turnId })).status, 200);
   assert.equal((await post("/queue", { type: "edit", id: "queued-id", prompt: "   revised   " })).status, 200);
   assert.deepEqual(received, [[chat.id, "new-model"], [chat.id, "current-turn"], [chat.id, "queued-id", "revised"]]);
+
+  const longEdit = "\u0001".repeat(MAX_PROMPT_LENGTH);
+  assert.equal((await post("/queue", { type: "edit", id: "queued-id", prompt: longEdit })).status, 200);
+  assert.equal(received.at(-1)[2], longEdit);
+  assert.equal((await post("/queue", { type: "edit", id: "queued-id", prompt: longEdit + "x" })).status, 400);
 });
 
 test("a workspace feed sends only the requested chats on one authorized connection", async (t) => {
@@ -309,6 +315,12 @@ test("desk chat reads saved messages and queues a prompt for the same authorized
     { role: "user", text: prompt },
     { role: "assistant", text: "The artifact is ready.", html: "<p>The artifact is ready.</p>\n" },
   ]);
+
+  const longPrompt = "Long message ✓. ".repeat(1000).trim();
+  assert.equal((await send(longPrompt)).status, 202);
+  assert.deepEqual(queued.at(-1), { codexHome, threadId: chat.id, prompt: longPrompt });
+  assert.equal((await send("x".repeat(MAX_PROMPT_LENGTH + 1))).status, 400);
+  assert.equal(queued.length, 2);
 });
 
 test("chat message IDs survive the recent-history limit", async (t) => {

@@ -3,6 +3,7 @@ import { ArrowUpRight, ChevronUp, Clock3, Paperclip, Pencil, Play, Square, X } f
 import { Button } from "@/components/glass/button";
 import { ChatBubble, ChatMessage, ChatMeta } from "@/components/glass/chat";
 import { Spinner } from "@/components/glass/spinner";
+import { ComposerPopover } from "@/components/composer-popover";
 import { Select } from "@/components/glass/select";
 import { api, chatPath, count } from "@/lib/office";
 
@@ -133,46 +134,45 @@ export function DeskControls({
       </div>
     </section>}
     {children}
-    <div className="desk-controls">
-      <div className="desk-control-bar">
-        <Button type="button" variant={modelsOpen ? "tinted" : "ghost"} size="sm" className="model-toggle"
-          aria-expanded={modelsOpen} aria-controls={modelsOpen ? note + "-models" : undefined} aria-label={"Choose model for " + title}
-          onClick={() => { setError(""); setModelsOpen(!modelsOpen); }}>
-          <span>{currentModel ?? "Model"}</span><ChevronUp aria-hidden />
-        </Button>
+    <div className="desk-control-bar">
+      <ComposerPopover label={"Choose model for " + title} className="model-toggle"
+        trigger={<><span>{currentModel ?? "Model"}</span><ChevronUp aria-hidden /></>}
+        onOpenChange={(open) => { setModelsOpen(open); if (open) setError(""); }}>
+        <div className="desk-model-options">
+          <Select value={currentModel ?? ""} aria-label={"Model for " + title} aria-describedby={note}
+            disabled={Boolean(action) || !controls?.models.length}
+            onChange={(event) => void update("model", "/controls", { type: "model", model: event.target.value },
+              ({ model }) => setChosenModel({ value: model, previous: activity?.model }))}>
+            {!listed && <option value={currentModel ?? ""} disabled>{currentModel ?? "Choose a model"}</option>}
+            {controls?.models.map(({ id, name }) => <option value={id} key={id}>{name}</option>)}
+          </Select>
+          <div className="desk-control-help">
+            <p id={note}>{controls?.message ?? (controls ? "Model changes apply to future turns." : "Checking available models…")}</p>
+            {controls?.message && <Button type="button" variant="ghost" size="xs"
+              onClick={() => setRecheck((value) => value + 1)}>Check again</Button>}
+          </div>
+          {error && <p className="inline-error" role="alert">{error}</p>}
+        </div>
+      </ComposerPopover>
+      {error && !modelsOpen ? <p className="desk-toolbar-error inline-error" role="alert" title={error}>{error}</p> : activityStatus}
+      <div className="desk-turn-actions">
         {pending > 0 && !activity?.turnId &&
-          <Button type="button" variant="outline" size="sm" loading={queue?.dispatch === "starting" || action === "resume"}
-            disabled={Boolean(action) || queue?.dispatch === "starting"}
+          <Button type="button" variant="outline" size="icon-xs" loading={queue?.dispatch === "starting" || action === "resume"}
+            disabled={Boolean(action) || queue?.dispatch === "starting"} aria-label="Resume queued prompts" title="Resume queued prompts"
             onClick={() => void update("resume", "/queue", { type: "resume" }, () => {})}>
-            <Play aria-hidden /> Resume queued prompts
+            <Play aria-hidden />
           </Button>}
         {pending > 0 && ["owned", "unavailable"].includes(queue?.dispatch) &&
-          <Button asChild variant="ghost" size="sm">
-            <a href={"codex://threads/" + encodeURIComponent(id)}><ArrowUpRight aria-hidden /> Open in Codex</a>
+          <Button asChild variant="ghost" size="icon-xs">
+            <a href={"codex://threads/" + encodeURIComponent(id)} title="Open in Codex" aria-label="Open in Codex"><ArrowUpRight aria-hidden /></a>
           </Button>}
-        {activity?.turnId && <Button type="button" variant="outline" size="sm" className="stop-reply"
-          disabled={Boolean(action) || interruptedTurn === activity.turnId}
+        {activity?.turnId && <Button type="button" variant="outline" size="icon-xs" className="stop-reply" aria-label="Stop reply"
+          title={interruptedTurn === activity.turnId ? "Stopping…" : "Stop reply"} disabled={Boolean(action) || interruptedTurn === activity.turnId}
           onClick={() => void update("stop", "/controls", { type: "interrupt", turnId: activity.turnId },
             () => setInterruptedTurn(activity.turnId))}>
-          <Square aria-hidden />{interruptedTurn === activity.turnId ? "Stopping…" : "Stop reply"}
+          <Square aria-hidden />
         </Button>}
       </div>
-      {modelsOpen && <div id={note + "-models"} className="desk-model-options">
-        <Select value={currentModel ?? ""} aria-label={"Model for " + title} aria-describedby={note}
-          disabled={!controls?.connected || Boolean(action) || !controls.models.length}
-          onChange={(event) => void update("model", "/controls", { type: "model", model: event.target.value },
-            ({ model }) => setChosenModel({ value: model, previous: activity?.model }))}>
-          {!listed && <option value={currentModel ?? ""} disabled>{currentModel ?? "Choose a model"}</option>}
-          {controls?.models.map(({ id, name }) => <option value={id} key={id}>{name}</option>)}
-        </Select>
-        <div className="desk-control-help">
-          <p id={note}>{controls?.message ?? (controls ? "Model changes apply to future turns." : "Checking the chat connection…")}</p>
-          {controls?.message && <Button type="button" variant="ghost" size="sm"
-            onClick={() => setRecheck((value) => value + 1)}>Check again</Button>}
-        </div>
-      </div>}
-      {error && <p className="inline-error" role="alert">{error}</p>}
-      {activityStatus}
     </div>
   </div>;
 }
