@@ -3,7 +3,7 @@ import { ArrowUpRight, ChevronUp, Clock3, Paperclip, Pencil, Play, Square, X } f
 import { Button } from "@/components/glass/button";
 import { ChatBubble, ChatMessage, ChatMeta } from "@/components/glass/chat";
 import { Spinner } from "@/components/glass/spinner";
-import { ComposerPopover } from "@/components/composer-popover";
+import { ControlPopover } from "@/components/control-popover";
 import { Select } from "@/components/glass/select";
 import { api, chatPath, count } from "@/lib/office";
 
@@ -135,7 +135,7 @@ export function DeskControls({
     </section>}
     {children}
     <div className="desk-control-bar">
-      <ComposerPopover label={"Choose model for " + title} title={currentModel ?? "Choose model"} className="model-toggle"
+      <ControlPopover label={"Choose model for " + title} title={currentModel ?? "Choose model"} className="model-toggle"
         trigger={<><span>{currentModel ?? "Model"}</span><ChevronUp aria-hidden /></>}
         onOpenChange={(open) => { setModelsOpen(open); if (open) setError(""); }}>
         <div className="desk-model-options">
@@ -153,7 +153,7 @@ export function DeskControls({
           </div>
           {error && <p className="inline-error" role="alert">{error}</p>}
         </div>
-      </ComposerPopover>
+      </ControlPopover>
       {error && !modelsOpen ? <p className="desk-toolbar-error inline-error" role="alert" title={error}>{error}</p> : activityStatus}
       <div className="desk-turn-actions">
         {pending > 0 && !activity?.turnId &&
