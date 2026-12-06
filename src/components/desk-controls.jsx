@@ -135,7 +135,7 @@ export function DeskControls({
     </section>}
     {children}
     <div className="desk-control-bar">
-      <ComposerPopover label={"Choose model for " + title} className="model-toggle"
+      <ComposerPopover label={"Choose model for " + title} title={currentModel ?? "Choose model"} className="model-toggle"
         trigger={<><span>{currentModel ?? "Model"}</span><ChevronUp aria-hidden /></>}
         onOpenChange={(open) => { setModelsOpen(open); if (open) setError(""); }}>
         <div className="desk-model-options">

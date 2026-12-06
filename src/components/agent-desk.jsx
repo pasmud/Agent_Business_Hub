@@ -1,6 +1,6 @@
 import React, { memo, useEffect, useId, useRef, useState } from "react";
 import {
-  ArrowUp, AudioLines, ChevronLeft, ChevronRight, Clock3, File, LockKeyhole, Maximize2, Mic, MicOff, Minimize2,
+  ArrowUp, AudioLines, Clock3, File, GripVertical, LockKeyhole, Maximize2, Mic, MicOff, Minimize2,
   PanelTop, Paperclip, Pencil, Terminal, Wrench, X,
 } from "lucide-react";
 import { Button } from "@/components/glass/button";
@@ -162,7 +162,7 @@ export function AgentDesk(props) {
 }
 
 export function DeskWindow({
-  chat, room, token, onClose, onUnlock, onUnauthorized, onDock, onBefore, onAfter, size, deskFeed, maximized, onToggleMaximized,
+  chat, room, token, onClose, onUnlock, onUnauthorized, onDock, moveHandle, size, deskFeed, maximized, onToggleMaximized,
   canViewReply, onReplyViewed, onTagChange,
 }) {
   const { feed, connection, error } = deskFeed;
@@ -367,7 +367,12 @@ export function DeskWindow({
               <Button type="button" variant="secondary" size="icon-sm" aria-label="Attach files" title="Attach files"
                 disabled={busy || editingQueue} onClick={() => picker.current.click()}><Paperclip /></Button>
               <Textarea id={composerId} ref={textarea} rows={1} maxRows={4} placeholder="Message"
-                value={prompt} disabled={starting && Boolean(edit)} onChange={(event) => { setSuccess(""); update({ text: event.target.value }); }}
+                value={prompt} disabled={starting && Boolean(edit)} onChange={(event) => {
+                  const text = event.target.value;
+                  setSuccess("");
+                  if (notice === PROMPT_LIMIT_TEXT && text.trim().length <= MAX_PROMPT_LENGTH) setNotice("");
+                  update({ text });
+                }}
                 onKeyDown={(event) => {
                   if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) {
                     event.preventDefault();
@@ -412,10 +417,8 @@ export function DeskWindow({
       <div className="min-w-0"><p className="secondary-text">{room.roomName}</p><h2 title={chat.title}>{indicator}{chat.title}</h2></div>
       <div className="dialog-actions">
         {tagPicker}
-        {!maximized && <Button type="button" variant="ghost" size="icon-xs" disabled={!onBefore} onClick={onBefore}
-          aria-label={"Move " + chat.title + " earlier"} title="Move earlier"><ChevronLeft /></Button>}
-        {!maximized && <Button type="button" variant="ghost" size="icon-xs" disabled={!onAfter} onClick={onAfter}
-          aria-label={"Move " + chat.title + " later"} title="Move later"><ChevronRight /></Button>}
+        {!maximized && moveHandle && <Button type="button" variant="ghost" size="icon-xs" className="pane-move"
+          aria-label={"Move " + chat.title} title="Drag or move this chat" {...moveHandle}><GripVertical aria-hidden /></Button>}
         <Button type="button" variant={maximized ? "tinted" : "ghost"} size={maximized ? "sm" : "icon-xs"} onClick={onToggleMaximized}
           aria-label={maximized ? undefined : "Maximize " + chat.title}
           title={maximized ? "Restore workspace layout" : "Maximize chat"}>

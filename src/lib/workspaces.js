@@ -1,12 +1,13 @@
 import { useEffect, useState } from "react";
 import { readSetting, saveSetting } from "./office";
+import { appendPane, paneIds, placePane, removePane, restoreTree } from "./workspace-layout";
 
 const key = "agent-business-hub.workspaces";
 const idPattern = /^[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12}$/i;
 export const arrangements = { columns: "Side by side", rows: "Stacked", grid: "Grid" };
 
 function freshWorkspace(name, id = crypto.randomUUID()) {
-  return { id, name, arrangement: "grid", chatIds: [], splits: {} };
+  return { id, name, arrangement: "grid", chatIds: [], tree: null, splits: {} };
 }
 
 function loadWorkspaces() {
@@ -16,15 +17,28 @@ function loadWorkspaces() {
       (id === "main" || idPattern.test(id)) && typeof name === "string" && name.trim());
     if (workspaces.length) return {
       active: workspaces.some(({ id }) => id === saved.active) ? saved.active : workspaces[0].id,
-      workspaces: workspaces.map(({ id, name, arrangement, chatIds, splits }) => ({
-        ...freshWorkspace(name, id),
-        arrangement: Object.hasOwn(arrangements, arrangement) ? arrangement : "grid",
-        chatIds: Array.isArray(chatIds) ? [...new Set(chatIds.filter((chatId) => idPattern.test(chatId)))] : [],
-        splits: splits && typeof splits === "object" ? splits : {},
-      })),
+      workspaces: workspaces.map(({ id, name, arrangement, chatIds, splits, tree }) => {
+        const ids = Array.isArray(chatIds) ? [...new Set(chatIds.filter((chatId) => idPattern.test(chatId)))] : [];
+        return {
+          ...freshWorkspace(name, id),
+          arrangement: Object.hasOwn(arrangements, arrangement) ? arrangement : "grid",
+          chatIds: ids,
+          tree: restoreTree(tree, ids),
+          splits: splits && typeof splits === "object" ? splits : {},
+        };
+      }),
     };
   } catch { /* Start with an empty workspace on the first visit. */ }
   return { active: "main", workspaces: [freshWorkspace("My workspace", "main")] };
+}
+
+function addChat(workspace, id) {
+  if (workspace.chatIds.includes(id)) return workspace;
+  return { ...workspace, chatIds: [...workspace.chatIds, id], tree: appendPane(workspace.tree, id) };
+}
+
+function removeChat(workspace, id) {
+  return { ...workspace, chatIds: workspace.chatIds.filter((chatId) => chatId !== id), tree: removePane(workspace.tree, id) };
 }
 
 export function useWorkspaces() {
@@ -51,25 +65,35 @@ export function useWorkspaces() {
     });
   }
 
-  function dock(chatId) {
-    change((workspace) => workspace.chatIds.includes(chatId) ? workspace
-      : { ...workspace, chatIds: [...workspace.chatIds, chatId], splits: {} });
+  function place(chatId, neighborId, edge, displayedTree) {
+    change((workspace) => {
+      const tree = workspace.tree ?? restoreTree(displayedTree, workspace.chatIds);
+      if (!tree) return workspace;
+      const placement = placePane(tree, chatId, neighborId, edge);
+      return placement === tree ? workspace : { ...workspace, chatIds: paneIds(placement), tree: placement };
+    });
   }
 
-  function order(chatId, offset) {
-    change((workspace) => {
-      const chatIds = [...workspace.chatIds];
-      const current = chatIds.indexOf(chatId);
-      const next = current + offset;
-      if (current < 0 || next < 0 || next >= chatIds.length) return workspace;
-      [chatIds[current], chatIds[next]] = [chatIds[next], chatIds[current]];
-      return { ...workspace, chatIds, splits: {} };
+  function transfer(chatId, destination) {
+    setState((current) => {
+      const source = current.workspaces.find(({ id }) => id === current.active);
+      if (destination === source.id || !source.chatIds.includes(chatId) ||
+          !current.workspaces.some(({ id }) => id === destination)) return current;
+      return {
+        active: destination,
+        workspaces: current.workspaces.map((workspace) => {
+          if (workspace.id === source.id) return removeChat(workspace, chatId);
+          if (workspace.id === destination) return addChat(workspace, chatId);
+          return workspace;
+        }),
+      };
     });
   }
 
   return {
-    active, workspaces: state.workspaces, change, create, remove, dock, order,
+    active, workspaces: state.workspaces, change, create, remove, place, transfer,
     select: (id) => setState((current) => ({ ...current, active: id })),
-    undock: (chatId) => change((workspace) => ({ ...workspace, chatIds: workspace.chatIds.filter((id) => id !== chatId), splits: {} })),
+    dock: (chatId) => change((workspace) => addChat(workspace, chatId)),
+    undock: (chatId) => change((workspace) => removeChat(workspace, chatId)),
   };
 }
