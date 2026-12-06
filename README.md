@@ -27,7 +27,9 @@ While Codex works, the left side of the transcript shows its current activity. C
 
 Unsent text stays in the same browser tab when a chat closes, docks, or reloads. Selected files stay attached while the page remains open. Use the microphone button for dictation in browsers with speech recognition. The browser may use its speech provider to transcribe audio.
 
-Open **Queued** to edit or withdraw prompts before Codex picks them up. Use **Edit and resend** on a saved prompt to send a revision as a follow-up. The chat shows its recorded model. Model changes and **Stop reply** are available when the shared Codex App Server owns the chat. For a chat owned only by Codex Desktop, change the model or interrupt the reply in Desktop.
+Sending queues a prompt and resumes a closed chat through the Codex App Server. The hub uses an existing shared app server when available or starts a local Codex process for background work. When another Codex app already owns the chat, it picks up its own queue. Use **Resume queued prompts** to retry an earlier queue without resending the message.
+
+Open **Queued** to edit or withdraw prompts before Codex picks them up. Use **Edit and resend** on a saved prompt to send a revision as a follow-up. The chat shows its recorded model. Model changes and **Stop reply** are available for chats running in the hub or shared app server. Interactive approvals still require a Codex client.
 
 Use a Codex CLI that supports `codex queue`. Media messages use the App Server’s `thread/queue/add` method. On Windows, set `AGENT_HUB_CODEX_BIN` to a compatible `codex.exe` if the hub can’t find it on your path.
 

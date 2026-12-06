@@ -201,16 +201,19 @@ export async function readQueueStatus(path, threadId) {
   }
 }
 
-export async function queueCodexMessage({ codexHome, threadId, prompt, images = [], media = [] }) {
+export async function queueCodexMessage({ codexHome, threadId, prompt, images = [], media = [] }, runtime) {
   const { executable, env } = codexProcess(codexHome);
+  async function enqueue(request) {
+    const input = [...images.map((url) => ({ type: "image", url })), ...media];
+    if (prompt) input.unshift({ type: "text", text: prompt });
+    const result = await request("thread/queue/add", { threadId, input, clientUserMessageId: randomUUID() });
+    if (!result?.queuedSubmission?.id) throw new Error("Codex did not return a queued submission.");
+  }
+
   try {
+    if (await runtime?.queueInBackground?.(enqueue)) return;
     if (images.length || media.length) {
-      const input = [...images.map((url) => ({ type: "image", url })), ...media];
-      if (prompt) input.unshift({ type: "text", text: prompt });
-      await withCodex(codexHome, async (request) => {
-        const result = await request("thread/queue/add", { threadId, input, clientUserMessageId: randomUUID() });
-        if (!result?.queuedSubmission?.id) throw new Error("Codex did not return a queued submission.");
-      }, { timeout: 30000 });
+      await withCodex(codexHome, enqueue, { timeout: 30000 });
       return;
     }
     await run(executable, ["queue", "--thread", threadId, "--message=" + prompt], {

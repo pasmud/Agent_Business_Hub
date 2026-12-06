@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useState } from "react";
-import { ChevronDown, Pencil, Square } from "lucide-react";
+import { ArrowUpRight, ChevronDown, Pencil, Play, Square } from "lucide-react";
 import { Button } from "@/components/glass/button";
 import { Select } from "@/components/glass/select";
 import { api, chatPath, count } from "@/lib/office";
@@ -36,7 +36,7 @@ export function DeskControls({ id, title, token, activity, queue, queueRevision,
       else setControls({ connected: false, models: [], message: problem.message });
     });
     return () => controller.abort();
-  }, [root, token, onUnauthorized, modelsOpen, recheck]);
+  }, [root, token, onUnauthorized, modelsOpen, recheck, activity?.turnId]);
 
   useEffect(() => {
     if (!queueOpen) return;
@@ -85,8 +85,18 @@ export function DeskControls({ id, title, token, activity, queue, queueRevision,
           setQueuePages([null]);
           setQueueOpen(!queueOpen);
         }}>Queued {pending ? "(" + pending + ")" : ""}</Button>}
+      {pending > 0 && !activity?.turnId &&
+        <Button type="button" variant="outline" size="sm" loading={queue?.dispatch === "starting" || action === "resume"}
+          disabled={Boolean(action) || queue?.dispatch === "starting"}
+          onClick={() => void update("resume", "/queue", { type: "resume" }, () => {})}>
+          <Play aria-hidden /> Resume queued prompts
+        </Button>}
+      {pending > 0 && ["owned", "unavailable"].includes(queue?.dispatch) &&
+        <Button asChild variant="ghost" size="sm">
+          <a href={"codex://threads/" + encodeURIComponent(id)}><ArrowUpRight aria-hidden /> Open in Codex</a>
+        </Button>}
       {activity?.turnId && <Button type="button" variant="outline" size="sm" className="stop-reply"
-        title={controls?.message} disabled={Boolean(action) || interruptedTurn === activity.turnId || controls?.connected === false}
+        disabled={Boolean(action) || interruptedTurn === activity.turnId}
         onClick={() => void update("stop", "/controls", { type: "interrupt", turnId: activity.turnId },
           () => setInterruptedTurn(activity.turnId))}>
         <Square aria-hidden />{interruptedTurn === activity.turnId ? "Stopping…" : "Stop reply"}
