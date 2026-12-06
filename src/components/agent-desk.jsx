@@ -30,6 +30,12 @@ const labels = {
 const working = new Set(["thinking", "command", "edit", "tool"]);
 const activityTime = new Intl.DateTimeFormat(undefined, { timeStyle: "medium" });
 
+function appendDictation(text, words) {
+  if (!words) return text;
+  const gap = text && !/\s$/.test(text) ? " " : "";
+  return (text + gap + words).slice(0, 4000);
+}
+
 function readFile(file) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
@@ -189,11 +195,7 @@ export function DeskWindow({
   const editingQueue = edit?.kind === "queued";
   const update = (changes) => changeDraft(chat.id, (draft) => ({ ...draft, ...changes }));
   const voice = useDictation((words) => {
-    changeDraft(chat.id, (draft) => {
-      if (draft.sending) return draft;
-      const gap = draft.text && !/\s$/.test(draft.text) ? " " : "";
-      return { ...draft, text: (draft.text + gap + words).slice(0, 4000) };
-    });
+    changeDraft(chat.id, (draft) => draft.sending ? draft : { ...draft, text: appendDictation(draft.text, words) });
   }, setNotice);
 
   function beginEdit(kind, text, options = {}) {
@@ -237,19 +239,25 @@ export function DeskWindow({
   async function send(event) {
     event.preventDefault();
     const current = readDraft(chat.id);
-    const text = current.text.trim();
-    if (!token || current.sending || current.reading || (!text && !current.files.length && !current.edit?.attachments)) return;
+    const hasAttachments = current.files.length || current.edit?.attachments;
+    if (!token || current.sending || current.reading || (!voice.listening && !current.text.trim() && !hasAttachments)) return;
     const queuedEdit = current.edit?.kind === "queued";
     update({ sending: true });
     setNotice("");
     setSuccess("");
     try {
+      const finalWords = voice.finish();
+      const outgoing = appendDictation(current.text, finalWords ? await finalWords : "");
+      const text = outgoing.trim();
+      if (!text && !hasAttachments) return;
+      if (outgoing !== current.text) changeDraft(chat.id, (draft) =>
+        draft.text === current.text ? { ...draft, text: outgoing } : draft);
       await api(chatPath(chat.id) + (queuedEdit ? "/queue" : ""), { method: "POST", token, body: queuedEdit
         ? { type: "edit", id: current.edit.id, prompt: text }
         : { prompt: text, files: current.files.map(({ file, data }) => ({ name: file.name, data })) } });
       changeDraft(chat.id, (draft) => draft.edit
         ? leaveEdit(draft)
-        : { ...draft, text: draft.text === current.text ? "" : draft.text, files: [] });
+        : { ...draft, text: draft.text === outgoing ? "" : draft.text, files: [] });
       setQueueRevision((revision) => revision + 1);
       setSuccess(queuedEdit ? "Queued prompt updated." : "Prompt queued.");
     } catch (problem) {
@@ -353,7 +361,7 @@ export function DeskWindow({
             </Button>
             <Button type="submit" size="icon-sm" aria-label={editingQueue ? "Update queued prompt" : edit ? "Send revised prompt" : "Send to " + chat.title}
               title={editingQueue ? "Update queued prompt" : edit ? "Send revised prompt" : "Send message"} loading={starting}
-              disabled={busy || (!prompt.trim() && !files.length && !edit?.attachments)}><ArrowUp /></Button>
+              disabled={busy || (!voice.listening && !prompt.trim() && !files.length && !edit?.attachments)}><ArrowUp /></Button>
           </div>
           {voice.listening && <p className="compose-listening" role="status"><i className="status-dot" data-state="working" /> Listening…</p>}
           {notice && <p className="inline-error" role="status">{notice}</p>}
