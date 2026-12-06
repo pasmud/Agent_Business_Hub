@@ -364,6 +364,7 @@ h1, h2 { font-family: var(--glass-font-heading); font-weight: var(--glass-headin
   animation: dictation-appear var(--glass-duration) var(--glass-ease) both;
 }
 .dictation-orb {
+  --dictation-level: 0;
   position: relative; display: block; border-radius: 50%; overflow: clip; isolation: isolate;
   background:
     radial-gradient(ellipse at 22% 77%, var(--dictation-orb-pink), transparent 62%),
@@ -377,15 +378,18 @@ h1, h2 { font-family: var(--glass-font-heading); font-weight: var(--glass-headin
 .dictation-orb-layer {
   --orb-layer-tint: var(--dictation-orb-violet);
   position: absolute; inset: -14%;
-  background: radial-gradient(ellipse 36% 12% at 55% 35%, var(--orb-layer-tint), transparent 92%);
-  opacity: .42; mix-blend-mode: screen;
+  background: radial-gradient(ellipse 36% 12% at 55% 35%, var(--orb-layer-tint) 10%, transparent 86%);
+  opacity: calc(.42 + .23 * var(--dictation-level)); mix-blend-mode: screen;
   animation: dictation-orb-flow var(--orb-layer-duration) linear var(--orb-layer-delay) infinite;
 }
 .dictation-orb-layer:nth-child(even) {
   --orb-layer-tint: var(--dictation-orb-pink);
   animation-direction: reverse;
 }
-.dictation-orb-layer:nth-child(3n) { --orb-layer-tint: var(--dictation-orb-white); opacity: .22; }
+.dictation-orb-layer:nth-child(3n) {
+  --orb-layer-tint: var(--dictation-orb-white);
+  opacity: calc(.31 + .38 * var(--dictation-level));
+}
 @keyframes dictation-appear {
   from { opacity: 0; transform: translateY(.3rem) scale(.88); }
   to { opacity: 1; transform: none; }

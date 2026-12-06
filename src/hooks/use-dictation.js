@@ -9,6 +9,9 @@ const errorMessages = {
 };
 
 const FINAL_RESULT_TIMEOUT_MS = 1500;
+const MIC_NOISE_FLOOR = 0.004;
+const MIC_SPEECH_RANGE = 0.076;
+const RECOGNIZED_SPEECH_LEVEL = 0.4;
 
 function finalWords(event) {
   return Array.from(event.results).slice(event.resultIndex)
@@ -47,14 +50,16 @@ function watchMicrophoneLevel(onLevel) {
 
       interval = setInterval(() => {
         if (context.state !== "running" || !input.active) {
-          onLevel(null);
+          onLevel(0);
           return;
         }
         analyser.getFloatTimeDomainData(samples);
         let power = 0;
         for (const sample of samples) power += sample * sample;
         const rms = Math.sqrt(power / samples.length);
-        onLevel(Math.min(1, Math.max(0, (rms - 0.014) / 0.085)));
+        // Compress the range so quiet voices still move the indicator.
+        const strength = Math.max(0, (rms - MIC_NOISE_FLOOR) / MIC_SPEECH_RANGE);
+        onLevel(Math.min(1, Math.sqrt(strength)));
       }, 32);
     } catch {
       close();
@@ -151,12 +156,13 @@ export function useDictation(onText, onError, enabled) {
     if (!enabled || !SpeechRecognition) return;
     const speech = new SpeechRecognition();
     const session = { speech, capturing: true, stopping: false, closeMeter: null };
-    let measuredLevel = null;
+    let measuredLevel = 0;
     let speaking = false;
 
     function updateLevel() {
       if (recognition.current === session && session.capturing) {
-        voiceLevel.current = measuredLevel ?? (speaking ? 0.55 : 0);
+        // Recognition can detect speech even when the separate meter reads silence.
+        voiceLevel.current = Math.max(measuredLevel, speaking ? RECOGNIZED_SPEECH_LEVEL : 0);
       }
     }
 
