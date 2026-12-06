@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import {
   ArrowRight, Bell, BellOff, Check, ChevronDown, Folder, Layers, LayoutGrid,
@@ -12,6 +12,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/glass/tab
 import { AgentDesk, deskState, deskStateLabels } from "@/components/agent-desk";
 import { ChatTagMark } from "@/components/chat-tag";
 import { ManageOffice } from "@/components/manage-office";
+import { HubAccess } from "@/components/hub-access";
 import { Workspace } from "@/components/workspace";
 import { count, officeRooms, readSetting, saveSetting, timeFormat, useOffice } from "@/lib/office";
 import { useChatTags } from "@/lib/chat-tags";
@@ -195,22 +196,19 @@ function DoneWorkspace({ completions, onDesk }) {
   </TabsContent>;
 }
 
-function App() {
+function Office({ onUnauthorized }) {
   const [theme, setTheme] = useState(initialTheme);
   const [tab, setTab] = useState(() => readSetting("agent-business-hub.view") === "workspaces" ? "workspaces" : "office");
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => readSetting("agent-business-hub.sidebar") === "collapsed");
   const [floorId, setFloor] = useState("main");
   const [search, setSearch] = useState("");
-  const [token, setToken] = useState("");
   const [desk, setDesk] = useState(null);
   const [manage, setManage] = useState(false);
-  const [unlockingDesk, setUnlockingDesk] = useState(false);
   const [draggedRoom, setDraggedRoom] = useState(null);
   const [notice, setNotice] = useState(null);
   const searchInput = useRef(null);
   const doneTab = useRef(null);
-  const onUnauthorized = useCallback(() => setToken(""), []);
-  const { office, connection, saving, changeLayout, dragging } = useOffice(token, onUnauthorized);
+  const { office, connection, saving, changeLayout, dragging } = useOffice(onUnauthorized);
   const workspaces = useWorkspaces();
   const workspaceScreen = useWorkspaceScreen(tab === "workspaces");
   const { expanded, focusedChat } = workspaceScreen;
@@ -277,7 +275,6 @@ function App() {
   }
 
   const openDesk = (roomId, chatId) => setDesk({ roomId, chatId });
-  const unlockDesk = () => { setUnlockingDesk(true); setManage(true); };
   const themeLabel = theme === "dark" ? "Switch to light mode" : "Switch to dark mode";
   return <>
     <a href={focusedChat ? "#dock-chat-" + focusedChat : expanded ? "#dock-workspace-heading" : "#workspace"}
@@ -305,35 +302,35 @@ function App() {
             {theme === "dark" ? <Sun /> : <Moon />}
           </Button>
           <Button type="button" variant="outline" size="sm" aria-label="Manage office" title="Manage office"
-            disabled={!office} onClick={() => { setUnlockingDesk(false); setManage(true); }}>
+            disabled={!office} onClick={() => setManage(true)}>
             <Settings2 /><span className="manage-label">Manage office</span>
           </Button>
         </div>
       </header>
-      <FloorWorkspace rooms={rooms} floor={floor} search={search} connection={connection} editable={Boolean(token)}
+      <FloorWorkspace rooms={rooms} floor={floor} search={search} connection={connection} editable
         notice={notice} onDesk={openDesk} onDragEnd={endDrag}
         onDragStart={(event, id) => {
-          if (!token) { event.preventDefault(); return; }
           dragging.current = true;
           setDraggedRoom(id);
           event.dataTransfer.setData("text/plain", id);
           event.dataTransfer.effectAllowed = "move";
         }} />
       <DoneWorkspace completions={completions} onDesk={openDesk} />
-      <Workspace rooms={rooms} state={workspaces} screen={workspaceScreen} active={tab === "workspaces"} token={token}
+      <Workspace rooms={rooms} state={workspaces} screen={workspaceScreen} active={tab === "workspaces"}
         canViewReply={!desk && !manage} onReplyViewed={completions.markViewed} onTagChange={setTag}
-        onUnlock={unlockDesk} onUnauthorized={onUnauthorized} />
+        onUnauthorized={onUnauthorized} />
     </Tabs>
-    {chat && <AgentDesk key={chat.id} chat={chat} room={room} token={token} onUnauthorized={onUnauthorized} onTagChange={setTag}
+    {chat && <AgentDesk key={chat.id} chat={chat} room={room} onUnauthorized={onUnauthorized} onTagChange={setTag}
       onClose={() => {
         setDesk(null);
         if (tab === "done" && document.activeElement === document.body) doneTab.current?.focus();
-      }} onUnlock={unlockDesk} canViewReply={!manage} onReplyViewed={completions.markViewed}
+      }} canViewReply={!manage} onReplyViewed={completions.markViewed}
       onDock={() => { workspaces.dock(chat.id); setDesk(null); setTab("workspaces"); }} />}
-    {manage && <ManageOffice office={office} rooms={rooms} token={token} onClose={() => setManage(false)}
-      saving={saving} onChange={onChange}
-      onUnlock={(code) => { setToken(code); if (unlockingDesk) setManage(false); }} />}
+    {manage && <ManageOffice office={office} rooms={rooms} onClose={() => setManage(false)}
+      saving={saving} onChange={onChange} />}
   </>;
 }
 
-createRoot(document.getElementById("root")).render(<App />);
+createRoot(document.getElementById("root")).render(
+  <HubAccess>{(onUnauthorized) => <Office onUnauthorized={onUnauthorized} />}</HubAccess>,
+);

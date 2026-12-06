@@ -27,7 +27,7 @@ function QueuedMessage({ item, number, busy, action, onEdit, onWithdraw }) {
 }
 
 export function DeskControls({
-  id, title, token, activity, queue, queueRevision, busy, onEdit, onWithdraw, onUnauthorized, activityStatus, children,
+  id, title, activity, queue, queueRevision, busy, onEdit, onWithdraw, onUnauthorized, activityStatus, children,
 }) {
   const [controls, setControls] = useState();
   const [queuePage, setQueuePage] = useState(null);
@@ -61,7 +61,7 @@ export function DeskControls({
     if (!modelsOpen) return;
     const controller = new AbortController();
     setControls(undefined);
-    api(root + "/controls", { token, signal: controller.signal }).then((data) => {
+    api(root + "/controls", { signal: controller.signal }).then((data) => {
       if (!controller.signal.aborted) setControls(data);
     }).catch((problem) => {
       if (controller.signal.aborted) return;
@@ -69,7 +69,7 @@ export function DeskControls({
       else setControls({ connected: false, models: [], message: problem.message });
     });
     return () => controller.abort();
-  }, [root, token, onUnauthorized, modelsOpen, recheck, activity?.turnId]);
+  }, [root, onUnauthorized, modelsOpen, recheck, activity?.turnId]);
 
   useEffect(() => {
     if (!pending) {
@@ -78,7 +78,7 @@ export function DeskControls({
     }
     const controller = new AbortController();
     const path = root + "/queue" + (cursor ? "?cursor=" + encodeURIComponent(cursor) : "");
-    api(path, { token, signal: controller.signal }).then((data) => {
+    api(path, { signal: controller.signal }).then((data) => {
       if (!controller.signal.aborted) setQueuePage({ ...data, key: pageKey });
     }).catch((problem) => {
       if (controller.signal.aborted) return;
@@ -86,7 +86,7 @@ export function DeskControls({
       else setQueuePage({ items: [], error: problem.message, key: pageKey });
     });
     return () => controller.abort();
-  }, [root, token, onUnauthorized, pending, cursor, pageKey, queueRevision, refreshQueue]);
+  }, [root, onUnauthorized, pending, cursor, pageKey, queueRevision, refreshQueue]);
 
   function movePage(next) {
     setPagination({ oldestAt, cursors: next ? [...pages, next] : pages.slice(0, -1) });
@@ -97,7 +97,7 @@ export function DeskControls({
     setAction(next);
     setError("");
     try {
-      apply(await api(root + route, { method: "POST", token, body }));
+      apply(await api(root + route, { method: "POST", body }));
     } catch (problem) {
       if (problem.status === 401) onUnauthorized();
       else setError(problem.message);

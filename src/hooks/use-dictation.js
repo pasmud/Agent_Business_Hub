@@ -75,14 +75,13 @@ function releaseInput(session) {
   session.closeMeter = null;
 }
 
-export function useDictation(onText, onError, enabled) {
+export function useDictation(onText, onError) {
   const recognition = useRef(null);
   const voiceLevel = useRef(0);
   const [listening, setListening] = useState(false);
   const SpeechRecognition = window.SpeechRecognition ?? window.webkitSpeechRecognition;
 
   useEffect(() => {
-    if (!enabled) setListening(false);
     return () => {
       const session = recognition.current;
       recognition.current = null;
@@ -92,7 +91,7 @@ export function useDictation(onText, onError, enabled) {
         session.speech.abort();
       }
     };
-  }, [enabled]);
+  }, []);
 
   function hideInput(session) {
     releaseInput(session);
@@ -153,7 +152,7 @@ export function useDictation(onText, onError, enabled) {
 
   function toggle() {
     if (recognition.current) return stop();
-    if (!enabled || !SpeechRecognition) return;
+    if (!SpeechRecognition) return;
     const speech = new SpeechRecognition();
     const session = { speech, capturing: true, stopping: false, closeMeter: null };
     let measuredLevel = 0;

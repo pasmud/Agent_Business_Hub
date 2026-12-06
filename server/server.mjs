@@ -1,4 +1,4 @@
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, createHmac, randomBytes, timingSafeEqual } from "node:crypto";
 import { once } from "node:events";
 import { readFile } from "node:fs/promises";
 import { createServer } from "node:http";
@@ -30,6 +30,8 @@ const LOCAL_ADDRESS = "127.0.0.1";
 const CHAT_ROUTE = /^\/api\/chats\/([a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12})(?:\/(queue|controls))?$/i;
 const FEED_INTERVAL_MS = 650;
 const FEED_HEARTBEAT_MS = 10000;
+const SESSION_COOKIE = "agent_hub_session";
+const SESSION_SECONDS = 8 * 60 * 60;
 
 function hash(value) {
   return createHash("sha256").update(value).digest();
@@ -118,6 +120,7 @@ export function createHub({
   const codex = createCodexSource(codexHome);
   const layout = createLayoutStore(join(dataDir, "layout.json"));
   const proof = hash(adminToken);
+  const sessionKey = randomBytes(32);
   const queueing = new Set();
   const resuming = new Set();
   const dispatch = new Map();
@@ -152,10 +155,28 @@ export function createHub({
     };
   }
 
-  function requireAdmin(request, origin) {
+  function signSession(value) {
+    return createHmac("sha256", sessionKey).update(value).digest("base64url");
+  }
+
+  function hasSession(request) {
+    const cookie = request.headers.cookie?.match(/(?:^|;\s*)agent_hub_session=(\d{1,16}\.[a-f0-9]{32})\.([\w-]{43})(?:;|$)/);
+    if (!cookie || Number(cookie[1].split(".", 1)[0]) <= Date.now()) return false;
+    return timingSafeEqual(hash(cookie[2]), hash(signSession(cookie[1])));
+  }
+
+  function startSession(request, response) {
+    const value = (Date.now() + SESSION_SECONDS * 1000) + "." + randomBytes(16).toString("hex");
+    const secure = request.headers["x-forwarded-proto"] === "https" ? "; Secure" : "";
+    response.setHeader("Set-Cookie", SESSION_COOKIE + "=" + value + "." + signSession(value) +
+      "; Path=/; HttpOnly; SameSite=Strict; Max-Age=" + SESSION_SECONDS + secure);
+  }
+
+  function requireAdmin(request, origin, codeOnly = false) {
     if (request.method === "POST" && request.headers.origin !== origin) {
       throw new LayoutError("Open the office directly to use its controls.", 403);
     }
+    if (!codeOnly && hasSession(request)) return;
     const authorization = request.headers.authorization ?? "";
     if (!authorization.startsWith("Bearer ") || !timingSafeEqual(proof, hash(authorization.slice(7)))) {
       throw new LayoutError("Enter the admin code shown when the hub started.", 401);
@@ -212,15 +233,21 @@ export function createHub({
         return send(response, 200, contentType, body);
       }
 
+      if (path === "/api/admin" && ["GET", "POST"].includes(request.method)) {
+        const signingIn = request.method === "POST";
+        requireAdmin(request, origin, signingIn);
+        if (signingIn) startSession(request, response);
+        return json(response, 200, { admin: true });
+      }
+
       if (request.method === "GET" && path === "/api/office") {
+        requireAdmin(request, origin);
         const [source, savedLayout] = await Promise.all([codex.list(), layout.read()]);
         return json(response, 200, { ...source, layout: savedLayout });
       }
 
-      if (request.method === "POST" && (path === "/api/admin" || path === "/api/layout")) {
+      if (request.method === "POST" && path === "/api/layout") {
         requireAdmin(request, origin);
-        if (path === "/api/admin") return json(response, 200, { admin: true });
-
         const { revision, action } = await readBody(request);
         const { projects } = await codex.list();
         return json(response, 200, { layout: await layout.change(revision, action, projects) });

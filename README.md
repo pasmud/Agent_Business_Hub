@@ -41,9 +41,9 @@ Select **Full screen** to hide the office navigation and give the grid room for 
 
 ### Manage the office
 
-Open **Manage office** and enter the admin code printed in the terminal. Create, rename, reorder, or remove empty floors. Use the project room controls or drag a room to a floor in the sidebar. New rooms start on the main floor, and room placement and names persist when you restart the hub.
+Enter the admin code printed in the terminal when opening the Hub. The browser session also authorizes chats and **Manage office**. Create, rename, reorder, or remove empty floors. Use the project room controls or drag a room to a floor in the sidebar. New rooms start on the main floor, and room placement and names persist when you restart the hub.
 
-The hub listens on `127.0.0.1`. Layout changes write to `~/.agent-business-hub/layout.json`. The admin code is generated at startup and kept in memory by the browser tab once unlocked.
+The hub listens on `127.0.0.1`. Layout changes write to `~/.agent-business-hub/layout.json`. The admin code is generated at startup and exchanged for an HTTP-only session cookie that lasts eight hours.
 
 | Environment variable | Purpose |
 | --- | --- |

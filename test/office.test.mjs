@@ -77,6 +77,44 @@ test("an unavailable Codex session folder leaves an empty office", async (t) => 
   assert.deepEqual(await createCodexSource(join(root, "missing")).list(), { available: false, projects: [] });
 });
 
+test("one sign-in authorizes the office and its chats with a browser session", async (t) => {
+  const root = await fixtureDirectory(t);
+  const codexHome = join(root, "codex");
+  const chat = await writeChat(codexHome, join(root, "project"));
+  const adminToken = "session-fixture-code";
+  const { server } = createHub({ codexHome, dataDir: join(root, "layout"), adminToken });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const origin = "http://127.0.0.1:" + server.address().port;
+  const desk = "/api/chats/" + chat.id;
+
+  for (const path of ["/api/office", "/api/admin", desk]) {
+    assert.equal((await fetch(origin + path)).status, 401);
+  }
+  const response = await fetch(origin + "/api/admin", {
+    method: "POST", headers: { Origin: origin, Authorization: "Bearer " + adminToken, "X-Forwarded-Proto": "https" },
+  });
+  assert.equal(response.status, 200);
+  const setCookie = response.headers.get("set-cookie");
+  assert.match(setCookie, /HttpOnly; SameSite=Strict; Max-Age=28800; Secure$/);
+  assert.ok(!setCookie.includes(adminToken));
+  const cookie = setCookie.split(";", 1)[0];
+  for (const path of ["/api/office", "/api/admin", desk]) {
+    assert.equal((await fetch(origin + path, { headers: { Cookie: cookie } })).status, 200);
+  }
+
+  const forged = cookie.slice(0, -2) + (cookie.endsWith("aa") ? "bb" : "aa");
+  assert.equal((await fetch(origin + "/api/office", { headers: { Cookie: forged } })).status, 401);
+  const write = await fetch(origin + "/api/layout", {
+    method: "POST", headers: { Cookie: cookie, Origin: origin, "Content-Type": "application/json" },
+    body: JSON.stringify({ revision: 0, action: { type: "add-floor", name: "Review" } }),
+  });
+  assert.equal(write.status, 200);
+  assert.equal((await fetch(origin + "/api/layout", {
+    method: "POST", headers: { Cookie: cookie, Origin: "https://unrelated.example" },
+  })).status, 403);
+});
+
 test("chat controls authenticate writes and reject a stale stop request", async (t) => {
   const root = await fixtureDirectory(t);
   const codexHome = join(root, "codex");
@@ -214,7 +252,9 @@ test("local admin can move a room and persist its floor without altering chat fi
   await new Promise((done) => server.listen(0, "127.0.0.1", done));
   t.after(() => new Promise((done) => server.close(done)));
   const origin = "http://127.0.0.1:" + server.address().port;
-  const office = await (await fetch(origin + "/api/office")).json();
+  const office = await (await fetch(origin + "/api/office", {
+    headers: { Authorization: "Bearer " + adminToken },
+  })).json();
   const room = office.projects[0];
 
   function edit(revision, action, headers = {}) {
