@@ -15,36 +15,115 @@ function finalWords(event) {
     .filter((result) => result.isFinal).map((result) => result[0].transcript.trim()).filter(Boolean).join(" ");
 }
 
-export function useDictation(onText, onError) {
+// The analyser reads the live device signal locally through an unconnected output.
+function watchMicrophoneLevel(onLevel) {
+  const AudioContext = window.AudioContext ?? window.webkitAudioContext;
+  if (!navigator.mediaDevices?.getUserMedia || !AudioContext) return;
+
+  let closed = false;
+  let input, context, interval;
+  function close() {
+    if (closed) return;
+    closed = true;
+    clearInterval(interval);
+    input?.getTracks().forEach((track) => track.stop());
+    if (context && context.state !== "closed") void context.close().catch(() => {});
+  }
+
+  void (async () => {
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (closed) {
+        stream.getTracks().forEach((track) => track.stop());
+        return;
+      }
+      input = stream;
+      context = new AudioContext();
+      const analyser = context.createAnalyser();
+      analyser.fftSize = 2048;
+      context.createMediaStreamSource(input).connect(analyser);
+      if (context.state === "suspended") void context.resume().catch(() => {});
+      const samples = new Float32Array(analyser.fftSize);
+
+      interval = setInterval(() => {
+        if (context.state !== "running" || !input.active) {
+          onLevel(null);
+          return;
+        }
+        analyser.getFloatTimeDomainData(samples);
+        let power = 0;
+        for (const sample of samples) power += sample * sample;
+        const rms = Math.sqrt(power / samples.length);
+        onLevel(Math.min(1, Math.max(0, (rms - 0.014) / 0.085)));
+      }, 32);
+    } catch {
+      close();
+    }
+  })();
+
+  return close;
+}
+
+function releaseInput(session) {
+  session.capturing = false;
+  session.closeMeter?.();
+  session.closeMeter = null;
+}
+
+export function useDictation(onText, onError, enabled) {
   const recognition = useRef(null);
+  const voiceLevel = useRef(0);
   const [listening, setListening] = useState(false);
   const SpeechRecognition = window.SpeechRecognition ?? window.webkitSpeechRecognition;
-  useEffect(() => () => {
-    const current = recognition.current;
-    recognition.current = null;
-    current?.abort();
-  }, []);
+
+  useEffect(() => {
+    if (!enabled) setListening(false);
+    return () => {
+      const session = recognition.current;
+      recognition.current = null;
+      voiceLevel.current = 0;
+      if (session) {
+        releaseInput(session);
+        session.speech.abort();
+      }
+    };
+  }, [enabled]);
+
+  function hideInput(session) {
+    releaseInput(session);
+    voiceLevel.current = 0;
+    setListening(false);
+  }
 
   function stop() {
-    recognition.current?.stop();
+    const session = recognition.current;
+    if (!session || session.stopping) return;
+    session.stopping = true;
+    hideInput(session);
+    try {
+      session.speech.stop();
+    } catch {
+      recognition.current = null;
+    }
   }
 
   function finish() {
-    const speech = recognition.current;
-    if (!speech) return;
-    setListening(false);
+    const session = recognition.current;
+    if (!session) return;
+    const { speech } = session;
+    hideInput(session);
 
     return new Promise((resolve) => {
       const words = [];
       function complete() {
         clearTimeout(timeout);
-        if (recognition.current === speech) recognition.current = null;
+        if (recognition.current === session) recognition.current = null;
         speech.onresult = null;
         speech.onend = null;
         resolve(words.join(" "));
       }
       function abort() {
-        const active = recognition.current === speech;
+        const active = recognition.current === session;
         complete();
         if (active) speech.abort();
       }
@@ -52,11 +131,13 @@ export function useDictation(onText, onError) {
       // Give the browser time to return the last phrase after it stops capturing.
       const timeout = setTimeout(abort, FINAL_RESULT_TIMEOUT_MS);
       speech.onresult = (event) => {
-        if (recognition.current !== speech) return;
+        if (recognition.current !== session) return;
         const text = finalWords(event);
         if (text) words.push(text);
       };
       speech.onend = complete;
+      if (session.stopping) return;
+      session.stopping = true;
       try {
         speech.stop();
       } catch {
@@ -67,35 +148,58 @@ export function useDictation(onText, onError) {
 
   function toggle() {
     if (recognition.current) return stop();
-    if (!SpeechRecognition) return;
+    if (!enabled || !SpeechRecognition) return;
     const speech = new SpeechRecognition();
+    const session = { speech, capturing: true, stopping: false, closeMeter: null };
+    let measuredLevel = null;
+    let speaking = false;
+
+    function updateLevel() {
+      if (recognition.current === session && session.capturing) {
+        voiceLevel.current = measuredLevel ?? (speaking ? 0.55 : 0);
+      }
+    }
+
     speech.lang = navigator.language;
     speech.continuous = true;
+    speech.onaudiostart = () => {
+      if (recognition.current !== session || !session.capturing || session.closeMeter) return;
+      session.closeMeter = watchMicrophoneLevel((level) => {
+        measuredLevel = level;
+        updateLevel();
+      });
+    };
+    speech.onspeechstart = () => { speaking = true; updateLevel(); };
+    speech.onspeechend = () => { speaking = false; updateLevel(); };
+    speech.onaudioend = () => {
+      if (recognition.current === session) hideInput(session);
+    };
     speech.onresult = (event) => {
-      if (recognition.current !== speech) return;
+      if (recognition.current !== session) return;
       const words = finalWords(event);
       if (words) onText(words);
     };
     speech.onerror = (event) => {
-      if (recognition.current === speech && event.error !== "aborted") {
-        onError(errorMessages[event.error] ?? "The browser couldn’t transcribe the audio.");
-      }
+      if (recognition.current !== session) return;
+      hideInput(session);
+      if (event.error !== "aborted") onError(errorMessages[event.error] ?? "The browser couldn’t transcribe the audio.");
     };
     speech.onend = () => {
-      if (recognition.current === speech) {
+      if (recognition.current === session) {
         recognition.current = null;
-        setListening(false);
+        hideInput(session);
       }
     };
+    recognition.current = session;
+    setListening(true);
     try {
-      recognition.current = speech;
       speech.start();
-      setListening(true);
     } catch {
       recognition.current = null;
+      hideInput(session);
       onError("The browser couldn’t start dictation.");
     }
   }
 
-  return { available: Boolean(SpeechRecognition), listening, toggle, finish };
+  return { available: Boolean(SpeechRecognition), listening, voiceLevel, toggle, finish };
 }

@@ -88,6 +88,11 @@
   --agent-glow-rose: #d04989;
   --agent-glow-sky: #177fc1;
   --agent-glow-halo: rgb(130 80 218 / 23%);
+  --dictation-orb-pink: #ff00b4;
+  --dictation-orb-violet: #ae58ff;
+  --dictation-orb-white: #ffffff;
+  --dictation-orb-base: #6920a6;
+  --dictation-orb-rim: 35%;
 }
 
 .dark {
@@ -155,4 +160,6 @@
   --agent-glow-rose: #f472b6;
   --agent-glow-sky: #38bdf8;
   --agent-glow-halo: rgb(192 132 252 / 39%);
+  --dictation-orb-base: #45157a;
+  --dictation-orb-rim: 54%;
 }

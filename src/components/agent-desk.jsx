@@ -13,6 +13,7 @@ import { Card } from "@/components/glass/card";
 import { BorderGlow } from "@/components/border-glow";
 import { ChatTagPicker } from "@/components/chat-tag";
 import { DeskControls } from "@/components/desk-controls";
+import { DictationOrb } from "@/components/dictation-orb";
 import { useDeskSize } from "@/components/desk-resize";
 import { MarkdownReply } from "@/components/markdown-reply";
 import { useDictation } from "@/hooks/use-dictation";
@@ -216,7 +217,7 @@ export function DeskWindow({
   const update = (changes) => changeDraft(chat.id, (draft) => ({ ...draft, ...changes }));
   const voice = useDictation((words) => {
     changeDraft(chat.id, (draft) => draft.sending ? draft : { ...draft, text: appendDictation(draft.text, words) });
-  }, setNotice);
+  }, setNotice, Boolean(token));
 
   function beginEdit(kind, text, options = {}) {
     const current = readDraft(chat.id);
@@ -328,7 +329,8 @@ export function DeskWindow({
       </details>
       {token ? <>
         {error && <p role="alert" className="inline-error">{error}</p>}
-        <ChatThread className="desk-history" hasOlder={false} motionKey={motionKey} aria-label="Recent messages">
+        <ChatThread className="desk-history" hasOlder={false} motionKey={motionKey} aria-label="Recent messages"
+          data-dictating={voice.listening || undefined} overlay={voice.listening && <DictationOrb voiceLevel={voice.voiceLevel} />}>
           {messages.map((message, index) => <DeskMessage key={message.id}
             message={message} agentName={chat.title} grouped={index > 0 && messages[index - 1].role === message.role}
             bubbleRef={message.id === messageId ? replyBubble : undefined}

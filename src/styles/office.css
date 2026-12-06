@@ -346,6 +346,56 @@ h1, h2 { font-family: var(--glass-font-heading); font-weight: var(--glass-headin
 .queue-note { display: flex; align-items: center; gap: .35rem; color: var(--muted-foreground); font-size: .75rem; }
 .queue-note p { overflow-wrap: anywhere; }
 .desk-history { flex: 1; min-height: 2rem; }
+.desk-history[data-dictating] {
+  --dictation-size: 4.35rem;
+  --chat-thread-inset: calc(var(--dictation-size) + .32rem);
+}
+.dictation-preview {
+  --dictation-rim: var(--chat-tag-color, var(--dictation-orb-violet));
+  position: absolute; inset-inline: 0; inset-block-end: .38rem; margin-inline: auto;
+  display: grid; block-size: min(var(--dictation-size), calc(100% - .76rem)); aspect-ratio: 1;
+  padding: .2rem; border-radius: 50%; pointer-events: none;
+  box-shadow: 0 0 .95rem color-mix(in oklab, var(--dictation-rim) var(--dictation-orb-rim), transparent);
+  animation: dictation-appear var(--glass-duration) var(--glass-ease) both;
+}
+.dictation-orb {
+  position: relative; display: block; border-radius: 50%; overflow: clip; isolation: isolate;
+  background:
+    radial-gradient(ellipse at 22% 77%, var(--dictation-orb-pink), transparent 62%),
+    radial-gradient(ellipse at 71% 22%, var(--dictation-orb-violet), var(--dictation-orb-base) 75%);
+}
+.dictation-orb::after {
+  content: ""; position: absolute; inset: 0; border-radius: inherit;
+  background: radial-gradient(ellipse at 28% 20%, rgb(255 255 255 / 52%), transparent 24%);
+  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 42%), inset 0 -.15rem .45rem rgb(39 7 61 / 36%);
+}
+.dictation-orb-layer {
+  --orb-layer-tint: var(--dictation-orb-violet);
+  position: absolute; inset: -14%;
+  background:
+    radial-gradient(ellipse 38% 14% at 55% 34%, var(--orb-layer-tint), transparent 92%),
+    radial-gradient(ellipse 22% 10% at 33% 58%, var(--orb-layer-tint), transparent 95%);
+  opacity: .52; mix-blend-mode: screen;
+  animation: dictation-orb-flow var(--orb-layer-duration) linear var(--orb-layer-delay) infinite;
+}
+.dictation-orb-layer:nth-child(even) {
+  --orb-layer-tint: var(--dictation-orb-pink);
+  animation-direction: reverse;
+}
+.dictation-orb-layer:nth-child(3n) { --orb-layer-tint: var(--dictation-orb-white); opacity: .29; }
+@keyframes dictation-appear {
+  from { opacity: 0; transform: translateY(.3rem) scale(.88); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes dictation-orb-flow {
+  0% { transform: rotate(0turn) scale(1); }
+  50% { transform: rotate(.5turn) scale(.73, 1.13); }
+  100% { transform: rotate(1turn) scale(1); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .dictation-preview { animation: none; }
+  .dictation-orb-layer { animation-play-state: paused; }
+}
 .desk-history [data-slot="chat-thread-content"] { padding-inline: .95rem; }
 .desk-history [data-slot="chat-message-content"] { max-width: min(88%, 34rem); }
 .desk-history [data-slot="chat-meta"] { flex-wrap: wrap; }
