@@ -35,7 +35,7 @@ Use a Codex CLI that supports `codex queue`. Media messages use the App Serverâ€
 
 ### Save a workspace
 
-Drag the edge of a desk window to resize it, or focus its resize handle and use the arrow keys. Select **Dock chat** to place it in a workspace. In **Workspaces**, create named layouts, add chats from any room, and arrange them side by side, stacked, or in a grid. Pane order and sizes are saved in the current browser.
+Drag the edge of a desk window to resize it, or focus its resize handle and use the arrow keys. Select **Dock chat** to place it in a workspace. In **Workspaces**, create named layouts, add chats from any room, and arrange them side by side, stacked, or in a grid. The hub saves workspace names, docked chats, pane order, and split sizes across signed-in browsers. Open the hub in a browser with existing layouts to import them.
 
 Select **Full screen** to hide the office navigation and give the grid room for more columns. Use the maximize button on an individual chat to work in it, then select **Back to layout** to see the workspace again.
 

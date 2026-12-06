@@ -209,7 +209,7 @@ function Office({ onUnauthorized }) {
   const searchInput = useRef(null);
   const doneTab = useRef(null);
   const { office, connection, saving, changeLayout, dragging } = useOffice(onUnauthorized);
-  const workspaces = useWorkspaces();
+  const workspaces = useWorkspaces(onUnauthorized);
   const workspaceScreen = useWorkspaceScreen(tab === "workspaces");
   const { expanded, focusedChat } = workspaceScreen;
   const { tags, setTag } = useChatTags();
@@ -325,7 +325,7 @@ function Office({ onUnauthorized }) {
         setDesk(null);
         if (tab === "done" && document.activeElement === document.body) doneTab.current?.focus();
       }} canViewReply={!manage} onReplyViewed={completions.markViewed}
-      onDock={() => { workspaces.dock(chat.id); setDesk(null); setTab("workspaces"); }} />}
+      onDock={() => { void workspaces.dock(chat.id); setDesk(null); setTab("workspaces"); }} />}
     {manage && <ManageOffice office={office} rooms={rooms} onClose={() => setManage(false)}
       saving={saving} onChange={onChange} />}
   </>;

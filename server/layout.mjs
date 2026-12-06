@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
-import { dirname } from "node:path";
+import { readFile } from "node:fs/promises";
+import { writeJsonFile } from "./json-file.mjs";
 
 export const MAIN_FLOOR_ID = "main";
 
@@ -111,18 +111,6 @@ export function createLayoutStore(path) {
     }
   }
 
-  async function save(layout) {
-    await mkdir(dirname(path), { recursive: true });
-    const temporary = path + "." + randomUUID() + ".tmp";
-    try {
-      await writeFile(temporary, JSON.stringify(layout, null, 2) + "\n", { flag: "wx", mode: 0o600 });
-      await rename(temporary, path);
-    } catch (error) {
-      await unlink(temporary).catch(() => {});
-      throw error;
-    }
-  }
-
   function change(revision, action, projects) {
     const result = pending.then(async () => {
       const layout = await read();
@@ -131,7 +119,7 @@ export function createLayoutStore(path) {
       }
       editLayout(layout, action, projects);
       layout.revision++;
-      await save(layout);
+      await writeJsonFile(path, layout);
       return layout;
     });
     pending = result.catch(() => {});

@@ -5,10 +5,11 @@ import { Input } from "@/components/glass/input";
 import { OfficeDialog } from "@/components/glass/office-dialog";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/glass/resizable";
 import { Select } from "@/components/glass/select";
+import { Spinner } from "@/components/glass/spinner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/glass/tabs";
 import { DeskWindow } from "@/components/agent-desk";
 import { count } from "@/lib/office";
-import { arrangements } from "@/lib/workspaces";
+import { arrangements } from "@/lib/workspace-state";
 import { dividerWidth, minimumPaneBounds, minPaneHeight, minPaneWidth, paneEdges, presetTree } from "@/lib/workspace-layout";
 import { useWorkspaceFeed } from "@/hooks/use-desk-feed";
 
@@ -45,13 +46,24 @@ function DockPane({ id, content, drag }) {
 }
 
 function DockTree({ node, panes, workspace, saveSplit, drag }) {
+  const group = useRef(null);
+  const saved = workspace.splits[node.id];
+  useLayoutEffect(() => {
+    const current = group.current?.getLayout();
+    if (!current || !saved) return;
+    const ids = Object.keys(current);
+    if (ids.length === Object.keys(saved).length && ids.every((id) => Number.isFinite(saved[id]) && saved[id] > 0) &&
+        ids.some((id) => Math.abs(current[id] - saved[id]) > 0.01)) {
+      group.current.setLayout(saved);
+    }
+  }, [saved]);
+
   if (typeof node === "string") return <DockPane id={node} content={panes.get(node)} drag={drag} />;
   const { axis, id, children } = node;
   const ids = children.map((child) => typeof child === "string" ? child : child.id);
-  const saved = workspace.splits[id];
   const defaultLayout = saved && Object.keys(saved).length === ids.length &&
     ids.every((key) => Number.isFinite(saved[key]) && saved[key] > 0) ? saved : undefined;
-  return <ResizablePanelGroup key={id + ":" + ids.join(",")} id={id} orientation={axis} defaultLayout={defaultLayout}
+  return <ResizablePanelGroup key={id + ":" + ids.join(",")} id={id} orientation={axis} defaultLayout={defaultLayout} groupRef={group}
     onLayoutChanged={(layout, { isUserInteraction }) => { if (isUserInteraction) saveSplit(id, layout); }}>
     {children.map((child, index) => {
       const size = minimumPaneBounds(child);
@@ -186,7 +198,8 @@ export function Workspace({ rooms, state, screen, active, canViewReply, onReplyV
   const { expanded, focusedChat, setFocusedChat, toggle } = screen;
   const allChats = useMemo(() => rooms.flatMap((room) => room.chats.map((chat) => ({ chat, room }))), [rooms]);
   const lookup = useMemo(() => new Map(allChats.map((entry) => [entry.chat.id, entry])), [allChats]);
-  const opened = useMemo(() => workspace.chatIds.filter((id) => lookup.has(id)), [workspace.chatIds, lookup]);
+  const docked = workspace?.chatIds;
+  const opened = useMemo(() => docked?.filter((id) => lookup.has(id)) ?? [], [docked, lookup]);
   const feed = useWorkspaceFeed(active ? opened : [], onUnauthorized);
 
   useEffect(() => {
@@ -201,7 +214,16 @@ export function Workspace({ rooms, state, screen, active, canViewReply, onReplyV
   }, [focusedChat, opened, setFocusedChat]);
   useEffect(() => {
     tabs.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
-  }, [workspace.id]);
+  }, [workspace?.id]);
+
+  if (!workspace) return <TabsContent value="workspaces" className="workspace dock-workspace">
+    <div className="workspace-empty">
+      {state.error ? <>
+        <p role="alert">{state.error}</p>
+        <Button type="button" size="sm" variant="outline" onClick={() => state.refresh()}>Retry</Button>
+      </> : <p className="queue-note" role="status"><Spinner aria-hidden /> Loading workspaces…</p>}
+    </div>
+  </TabsContent>;
 
   function endDrag() {
     setDragging(null);
@@ -303,6 +325,7 @@ export function Workspace({ rooms, state, screen, active, canViewReply, onReplyV
             </Button>
           </div>
         </header>
+        {state.error && <p className="workspace-notice inline-error" role="alert">{state.error}</p>}
         {active && (panes.size ? <DockLayout key={workspace.id + workspace.arrangement} panes={panes} workspace={workspace}
           expanded={expanded} focusedChat={focusedChat} visibleTree={visibleTree} drag={drag}
           saveSplit={(group, layout) => state.change((current) => ({ ...current, splits: { ...current.splits, [group]: layout } }), workspace.id)} />
