@@ -50,6 +50,8 @@ type ChatThreadProps = React.ComponentProps<"div"> & {
   hasOlder?: boolean
   /** Change this after a live append or typing update. Leave unset until the first transcript has loaded. */
   motionKey?: string
+  /** Decorative content that stays above the scrolling log. */
+  overlay?: React.ReactNode
 }
 
 /**
@@ -64,7 +66,7 @@ type ChatThreadProps = React.ComponentProps<"div"> & {
  * so partial text isn't read token by token; when it finishes, the whole message is
  * announced once through a visually hidden status region.
  */
-function ChatThread({ className, children, layout = "bubble", onLoadOlder, hasOlder = true, motionKey, "aria-label": logLabel, ...props }: ChatThreadProps) {
+function ChatThread({ className, children, layout = "bubble", onLoadOlder, hasOlder = true, motionKey, overlay, "aria-label": logLabel, ...props }: ChatThreadProps) {
   const viewportRef = React.useRef<HTMLDivElement>(null)
   const contentRef = React.useRef<HTMLDivElement>(null)
   const stick = React.useRef(true)
@@ -179,6 +181,7 @@ function ChatThread({ className, children, layout = "bubble", onLoadOlder, hasOl
       <div data-slot="chat-thread-announcer" role="status" className="sr-only">
         {announcement}
       </div>
+      {overlay}
       {/* Liquid glass (the control layer) floating over the log; it materialises — grows in — rather than sliding. */}
       <button
         type="button"
