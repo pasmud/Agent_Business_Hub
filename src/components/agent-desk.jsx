@@ -4,11 +4,12 @@ import {
   PanelTop, Paperclip, Pencil, Terminal, Wrench, X,
 } from "lucide-react";
 import { Button } from "@/components/glass/button";
-import { ComposerPopover } from "@/components/composer-popover";
+import { ControlPopover } from "@/components/control-popover";
 import { ChatBubble, ChatMessage, ChatMeta, ChatThread } from "@/components/glass/chat";
 import { Textarea } from "@/components/glass/textarea";
 import { OfficeDialog } from "@/components/glass/office-dialog";
 import { Card } from "@/components/glass/card";
+import { BorderGlow } from "@/components/border-glow";
 import { ChatTagPicker } from "@/components/chat-tag";
 import { DeskControls } from "@/components/desk-controls";
 import { useDeskSize } from "@/components/desk-resize";
@@ -127,7 +128,7 @@ function Activity({ title, activity, queue, connection, state, listening, notice
     </span>}
   </>;
   return <>
-    <ComposerPopover label={"Chat activity for " + title} className="composer-activity" trigger={trigger}>
+    <ControlPopover label={"Chat activity for " + title} className="composer-activity" trigger={trigger}>
       <div className="activity-line">
         <strong>{listening ? "Listening…" : status}</strong>
         <span className="activity-connection" data-live={connection === "Live"}>{connection}</span>
@@ -138,7 +139,7 @@ function Activity({ title, activity, queue, connection, state, listening, notice
         {activity.events.map(({ kind, at }, index) =>
           <li key={index}>{labels[kind]} {at != null && <time dateTime={new Date(at).toISOString()}>{activityTime.format(at)}</time>}</li>)}
       </ol>}
-    </ComposerPopover>
+    </ControlPopover>
     {success && <span className="sr-only" role="status">{success}</span>}
   </>;
 }
@@ -313,6 +314,7 @@ export function DeskWindow({
   };
   const indicator = <DeskStatus chat={chat} activity={activity} />;
   const tagPicker = <ChatTagPicker chat={chat} onChange={onTagChange} />;
+  const borderGlow = <BorderGlow active={activity ? typing : chat.status === "working"} />;
   const body = <>
       <details className="session-details">
         <summary>Session details</summary>
@@ -406,6 +408,7 @@ export function DeskWindow({
       <PanelTop aria-hidden /><span className="dock-label">Dock chat</span>
     </Button></>}>
     {body}
+    {borderGlow}
     {size.handles}
   </OfficeDialog>;
 
@@ -429,5 +432,6 @@ export function DeskWindow({
       </div>
     </header>
     {body}
+    {borderGlow}
   </Card>;
 }

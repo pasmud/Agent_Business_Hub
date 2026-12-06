@@ -84,6 +84,10 @@
   --room-violet: #6c52b7;
   --room-rose: #a74d73;
   --chat-tag-amber: #925716;
+  --agent-glow-violet: #8854d8;
+  --agent-glow-rose: #d04989;
+  --agent-glow-sky: #177fc1;
+  --agent-glow-halo: rgb(130 80 218 / 23%);
 }
 
 .dark {
@@ -147,4 +151,8 @@
   --room-violet: #b3a0f2;
   --room-rose: #e49fbc;
   --chat-tag-amber: #ffc175;
+  --agent-glow-violet: #c084fc;
+  --agent-glow-rose: #f472b6;
+  --agent-glow-sky: #38bdf8;
+  --agent-glow-halo: rgb(192 132 252 / 39%);
 }
