@@ -29,11 +29,12 @@ export function chatPath(id) {
   return "/api/chats/" + encodeURIComponent(id);
 }
 
-export function officeRooms(office) {
+export function officeRooms(office, tags = {}) {
   if (!office) return [];
   return office.projects.map((project) => {
     const placement = office.layout.rooms[project.id];
-    return { ...project, roomName: placement?.name ?? project.name, floorId: placement?.floorId ?? "main" };
+    const chats = project.chats.map((chat) => tags[chat.id] ? { ...chat, colorTag: tags[chat.id] } : chat);
+    return { ...project, chats, roomName: placement?.name ?? project.name, floorId: placement?.floorId ?? "main" };
   });
 }
 
