@@ -51,7 +51,7 @@ export function useWorkspaceScreen(active) {
     if (!active || (!expanded && !focusedChat)) return;
     function escape(event) {
       if (event.key !== "Escape" || event.repeat || event.defaultPrevented ||
-          event.target.closest?.("select") || document.querySelector("dialog[open]")) return;
+          event.target.closest?.("select") || document.querySelector("dialog[open], :popover-open")) return;
       event.preventDefault();
       if (focusedChat) setFocusedChat(null);
       else exit();
