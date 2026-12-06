@@ -2,7 +2,6 @@ import { splitLocalAttachments } from "../public/chat-attachments.js";
 import { CodexChatError, withCodex } from "./codex-rpc.mjs";
 
 const MAX_QUEUE_PAGE = 10;
-const NOT_CONNECTED = "Use Codex Desktop for this control until the chat is available on the shared app server.";
 
 function validString(value) {
   return typeof value === "string" && value.length > 0 && value.length <= 160 && !value.includes("\0");
@@ -15,28 +14,7 @@ function plainQueueItem({ id, input }) {
   return { id, text, files, block, mediaCount: content.filter(({ type }) => type !== "text").length };
 }
 
-export function createCodexControls(codexHome) {
-  async function withOwner(threadId, run) {
-    let connected = false;
-    try {
-      return await withCodex(codexHome, async (request) => {
-        let cursor;
-        let ownsThread = false;
-        do {
-          const loaded = await request("thread/loaded/list", { limit: 100, cursor });
-          ownsThread = loaded?.data?.includes(threadId);
-          cursor = loaded?.nextCursor;
-        } while (!ownsThread && cursor);
-        if (!ownsThread) throw new CodexChatError(NOT_CONNECTED, 409);
-        connected = true;
-        return run(request);
-      }, { shared: true, timeout: 3500 });
-    } catch (error) {
-      if (error instanceof CodexChatError) throw error;
-      if (connected) throw new CodexChatError("Codex couldn’t confirm this change. Check the chat before retrying.");
-      throw new CodexChatError(NOT_CONNECTED, 409);
-    }
-  }
+export function createCodexControls(codexHome, { withOwner }) {
 
   async function modelsFor(request) {
     const models = new Map();
@@ -55,7 +33,7 @@ export function createCodexControls(codexHome) {
     try {
       return { connected: true, models: await withOwner(threadId, modelsFor) };
     } catch (error) {
-      return error.status === 409 ? { connected: false, models: [], message: NOT_CONNECTED }
+      return error.status === 409 ? { connected: false, models: [], message: error.message }
         : { connected: true, models: [], message: "Codex’s model catalog is temporarily unavailable." };
     }
   }

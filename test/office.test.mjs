@@ -145,6 +145,59 @@ test("a workspace feed sends only the requested chats on one authorized connecti
   assert.deepEqual(snapshots.get(first.id).messages, []);
 });
 
+test("queued prompts start the same chat and a concurrent resume does not submit another message", async (t) => {
+  const root = await fixtureDirectory(t);
+  const codexHome = join(root, "codex");
+  const chat = await writeChat(codexHome, join(root, "project"));
+  const queuePath = join(codexHome, "queue_1.sqlite");
+  const submitted = [];
+  const resumed = [];
+  const attempt = Promise.withResolvers();
+  const started = Promise.withResolvers();
+  const { server, adminToken } = createHub({
+    codexHome,
+    dataDir: join(root, "layout"),
+    async queueMessage({ threadId, prompt }) {
+      submitted.push(prompt);
+      const database = new DatabaseSync(queuePath);
+      try {
+        database.exec("CREATE TABLE IF NOT EXISTS queued_items (thread_id TEXT, created_at_ms INTEGER)");
+        database.prepare("INSERT INTO queued_items VALUES (?, ?)").run(threadId, Date.now());
+      } finally {
+        database.close();
+      }
+    },
+    codexRuntime: {
+      resumeQueued(threadId) {
+        resumed.push(threadId);
+        started.resolve();
+        return attempt.promise;
+      },
+    },
+  });
+  await new Promise((done) => server.listen(0, "127.0.0.1", done));
+  t.after(() => {
+    attempt.resolve("ready");
+    return new Promise((done) => server.close(done));
+  });
+  const origin = "http://127.0.0.1:" + server.address().port;
+  const url = origin + "/api/chats/" + chat.id;
+  const headers = { Authorization: "Bearer " + adminToken };
+  const post = (path, body, from = origin) => fetch(url + path, {
+    method: "POST", headers: { ...headers, Origin: from, "Content-Type": "application/json" }, body: JSON.stringify(body),
+  });
+  assert.equal((await post("", { prompt: "A queued task" })).status, 202);
+  await started.promise;
+  assert.equal((await post("/queue", { type: "resume" }, "http://example.test")).status, 403);
+  assert.equal((await post("/queue", { type: "resume" })).status, 202);
+  const { queue } = await (await fetch(url, { headers })).json();
+  assert.equal(queue.pending, 1);
+  assert.equal(queue.dispatch, "starting");
+  assert.deepEqual(resumed, [chat.id]);
+  assert.deepEqual(submitted, ["A queued task"]);
+  attempt.resolve("ready");
+});
+
 test("local admin can move a room and persist its floor without altering chat files", async (t) => {
   const root = await fixtureDirectory(t);
   const codexHome = join(root, "codex");

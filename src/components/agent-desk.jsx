@@ -98,7 +98,13 @@ function DeskStatus({ chat, activity }) {
 }
 
 function Activity({ activity, queue, connection, state }) {
-  const detail = state === "queued" ? "Open this chat in Codex to pick up queued prompts."
+  const queueDetail = {
+    starting: "Starting this chat in Codex…",
+    ready: "Codex has loaded the chat. It will pick up queued prompts when ready.",
+    owned: "Another Codex window has this chat loaded and can pick up the prompt.",
+    unavailable: "Codex couldn’t start this chat in the background. Retry or open it in Codex.",
+  }[queue?.dispatch] ?? "Resume this chat to pick up its queued prompts.";
+  const detail = state === "queued" ? queueDetail
     : state === "input" ? "Respond to the request in Codex."
     : state === "unknown" ? "No recent activity has been saved for this turn."
     : queue === null ? "Queue status is temporarily unavailable." : "";
@@ -106,7 +112,7 @@ function Activity({ activity, queue, connection, state }) {
     <div className="desk-activity">
       <div className="activity-line">
         <Badge variant={working.has(state) ? "tinted" : "secondary"} role="status">
-          <i className="status-dot" data-state={state} /> {labels[state] ?? connection}
+          <i className="status-dot" data-state={state} /> {state === "queued" && queue?.dispatch === "starting" ? "Starting Codex" : labels[state] ?? connection}
         </Badge>
         {!!queue?.pending && <Badge variant="outline" title={queue.oldestAt ? "Oldest queued prompt since " + timeFormat.format(queue.oldestAt) : undefined}>{queue.pending} queued</Badge>}
         {activity?.events.length > 0 && (

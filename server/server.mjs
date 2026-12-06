@@ -11,6 +11,7 @@ import { CodexChatError, createSavedChatReader, queueCodexMessage, readQueueStat
 import { MAX_FILE_UPLOAD_LENGTH, prepareFilePrompt, readFileUploads } from "./chat-attachments.mjs";
 import { validImageUpload } from "./chat-images.mjs";
 import { createCodexControls } from "./codex-controls.mjs";
+import { createCodexRuntime } from "./codex-runtime.mjs";
 import { createLayoutStore, LayoutError } from "./layout.mjs";
 import { FILE_LIMIT_TEXT } from "../public/chat-attachments.js";
 import { IMAGE_LIMIT_TEXT } from "../public/chat-images.js";
@@ -109,19 +110,43 @@ export function createHub({
   queueHome = process.env.CODEX_SQLITE_HOME || codexHome,
   dataDir = process.env.AGENT_HUB_DATA_DIR || join(homedir(), ".agent-business-hub"),
   adminToken = process.env.AGENT_HUB_ADMIN_TOKEN || randomBytes(18).toString("base64url"),
-  queueMessage = queueCodexMessage,
-  codexControls = createCodexControls(codexHome),
+  codexRuntime = createCodexRuntime(codexHome),
+  queueMessage = (submission) => queueCodexMessage(submission, codexRuntime),
+  codexControls = createCodexControls(codexHome, codexRuntime),
 } = {}) {
   const codex = createCodexSource(codexHome);
   const layout = createLayoutStore(join(dataDir, "layout.json"));
   const proof = hash(adminToken);
   const queueing = new Set();
+  const resuming = new Set();
+  const dispatch = new Map();
   const queuePath = join(queueHome, "queue_1.sqlite");
+
+  function resumeQueued(threadId) {
+    if (resuming.has(threadId)) return;
+    resuming.add(threadId);
+    dispatch.set(threadId, "starting");
+    void (async () => {
+      const queue = await readQueueStatus(queuePath, threadId);
+      if (queue?.pending === 0) {
+        dispatch.delete(threadId);
+        return;
+      }
+      dispatch.set(threadId, await codexRuntime.resumeQueued(threadId));
+    })().catch(() => dispatch.set(threadId, "unavailable")).finally(() => resuming.delete(threadId));
+  }
+
+  async function queueState(threadId) {
+    const queue = await readQueueStatus(queuePath, threadId);
+    if (queue?.pending === 0 && !resuming.has(threadId)) dispatch.delete(threadId);
+    if (!queue?.pending || !dispatch.has(threadId)) return queue;
+    return { ...queue, dispatch: dispatch.get(threadId) };
+  }
 
   function reader(threadId, session) {
     const readSaved = createSavedChatReader(session.path);
     return async () => {
-      const [saved, queue] = await Promise.all([readSaved(), readQueueStatus(queuePath, threadId)]);
+      const [saved, queue] = await Promise.all([readSaved(), queueState(threadId)]);
       return { ...saved, queue };
     };
   }
@@ -238,6 +263,10 @@ export function createHub({
         if (action === "queue") {
           if (request.method === "GET") return json(response, 200, await codexControls.listQueue(threadId, url.searchParams.get("cursor")));
           const body = await readBody(request);
+          if (body.type === "resume") {
+            resumeQueued(threadId);
+            return json(response, 202, { status: "starting" });
+          }
           if (body.type === "cancel") return json(response, 200, await codexControls.cancelQueued(threadId, body.id));
           if (body.type === "edit" && typeof body.prompt === "string" &&
               body.prompt.length <= MAX_PROMPT_LENGTH && !body.prompt.includes("\0")) {
@@ -274,6 +303,7 @@ export function createHub({
             if (prepared.media.length) submission.media = prepared.media;
           }
           await queueMessage(submission);
+          resumeQueued(threadId);
         } finally {
           queueing.delete(threadId);
         }
@@ -290,6 +320,7 @@ export function createHub({
     }
   });
 
+  server.on("close", () => codexRuntime.close?.());
   return { server, adminToken };
 }
 
